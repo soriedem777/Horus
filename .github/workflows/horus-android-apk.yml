@@ -14,35 +14,58 @@ permissions:
 jobs:
   build-apk:
     name: Build debug APK
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: android
     steps:
       - name: Checkout Horus with submodules
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
-          fetch-depth: 0
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
         with:
-          distribution: temurin
-          java-version: "17"
+          distribution: zulu
+          java-version: "21"
+          cache: gradle
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools"
 
       - name: Install Android NDK and CMake
-        run: sdkmanager "ndk;27.2.12479018" "cmake;3.31.6"
+        run: |
+          set -eu
+          SDKMANAGER="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
+          printf 'y\n' | "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.31.6"
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Set up Vulkan toolchain for the native build
+        run: |
+          set -eu
+          GLSLC="$ANDROID_HOME/ndk/27.2.12479018/shader-tools/linux-x86_64/glslc"
+          test -x "$GLSLC"
+          echo "VULKAN_GLSLC=$GLSLC" >> "$GITHUB_ENV"
+          sudo apt-get update
+          sudo apt-get install -y libvulkan-dev spirv-headers
+          VKINC="$RUNNER_TEMP/vk-headers/include"
+          mkdir -p "$VKINC"
+          for d in vulkan vk_video spirv; do
+            [ ! -d "/usr/include/$d" ] || cp -r "/usr/include/$d" "$VKINC/"
+          done
+          test -f "$VKINC/vulkan/vulkan.hpp"
+          test -f "$VKINC/spirv/unified1/spirv.hpp"
+          SPIRV_CFG="$(find /usr -name SPIRV-HeadersConfig.cmake 2>/dev/null | head -1)"
+          test -n "$SPIRV_CFG"
+          echo "VULKAN_HEADERS_DIR=$VKINC" >> "$GITHUB_ENV"
+          echo "SPIRV_HEADERS_INCLUDE_DIR=$VKINC" >> "$GITHUB_ENV"
+          echo "SPIRV_HEADERS_DIR=$(dirname "$SPIRV_CFG")" >> "$GITHUB_ENV"
 
       - name: Build debug APK
-        working-directory: android
-        run: |
-          chmod +x ./gradlew
-          ./gradlew --no-daemon --stacktrace assembleDebug
+        run: ./gradlew --no-daemon --stacktrace assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
