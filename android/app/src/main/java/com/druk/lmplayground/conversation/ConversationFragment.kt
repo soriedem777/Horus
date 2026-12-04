@@ -274,6 +274,7 @@ class ConversationFragment : Fragment() {
 
             val messages = viewModel.uiState.messages
             val isGenerating by viewModel.isGenerating.observeAsState()
+            val isisNeuralState by viewModel.isisNeuralState.observeAsState(IsisNeuralState.IDLE)
             val progress by viewModel.modelLoadingProgress.observeAsState(0f)
             val modelInfo by viewModel.loadedModel.observeAsState()
             val modelStatus by viewModel.loadedModelStatus.observeAsState()
@@ -800,6 +801,7 @@ class ConversationFragment : Fragment() {
                         ConversationBar(
                             modelInfo = modelInfo,
                             modelStatus = modelStatus,
+                            isisNeuralState = isisNeuralState,
                             showNavIcon = !showPermanent,
                             compact = showPermanent,
                             onNavIconPressed = {
