@@ -26,7 +26,11 @@ fun reduceIsisNeuralState(
 ): IsisNeuralState = when (event) {
     IsisNeuralEvent.STARTED,
     IsisNeuralEvent.THINKING_RESTARTED -> IsisNeuralState.THINKING
-    IsisNeuralEvent.RESPONSE_TOKEN -> IsisNeuralState.RESPONDING
+    IsisNeuralEvent.RESPONSE_TOKEN -> when (current) {
+        IsisNeuralState.IDLE,
+        IsisNeuralState.THINKING,
+        IsisNeuralState.RESPONDING -> IsisNeuralState.RESPONDING
+    }
     IsisNeuralEvent.FINISHED,
     IsisNeuralEvent.ABORTED -> IsisNeuralState.IDLE
 }
