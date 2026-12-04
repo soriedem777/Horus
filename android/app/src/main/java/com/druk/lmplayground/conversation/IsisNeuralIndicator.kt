@@ -52,13 +52,13 @@ fun IsisNeuralIndicator(
 
     Canvas(
         modifier = modifier
-            .size(42.dp)
+            .size(36.dp)
             .semantics { contentDescription = description }
     ) {
         val stroke = 1.35.dp.toPx()
         val centerX = size.width / 2f
         val centerY = size.height / 2f
-        val scale = size.minDimension
+        val scale = minOf(size.width, size.height)
         val nodes = listOf(
             0.50f to 0.18f, 0.34f to 0.27f, 0.66f to 0.27f,
             0.23f to 0.43f, 0.43f to 0.42f, 0.57f to 0.42f, 0.77f to 0.43f,
