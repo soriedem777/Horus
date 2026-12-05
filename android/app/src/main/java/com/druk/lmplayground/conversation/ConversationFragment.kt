@@ -297,7 +297,8 @@ class ConversationFragment : Fragment() {
             val currentSessionId by viewModel.currentSessionId.observeAsState()
             val generationParams by viewModel.generationParams.observeAsState(GenerationParams())
             val maxContextSize by viewModel.maxContextSize.observeAsState(4096)
-            val sessionModelHint by viewModel.sessionModelHint.observeAsState()            val visionModuleHint by viewModel.visionModuleHint.observeAsState()
+            val sessionModelHint by viewModel.sessionModelHint.observeAsState()
+            val visionModuleHint by viewModel.visionModuleHint.observeAsState()
             val systemPrompt by viewModel.systemPrompt.observeAsState("")
             val systemPromptId by viewModel.systemPromptId.observeAsState()
             val recentSystemPrompts by viewModel.recentSystemPrompts.observeAsState(emptyList())
@@ -597,7 +598,8 @@ class ConversationFragment : Fragment() {
                         },
                         confirmButton = {
                             TextButton(onClick = { viewModel.confirmEmbeddingModelDownload() }) {
-                                Text(stringResource(R.string.download_model))                            }
+                                Text(stringResource(R.string.download_model))
+                            }
                         },
                         dismissButton = {
                             TextButton(onClick = { viewModel.dismissEmbeddingModelPrompt() }) {
@@ -897,7 +899,8 @@ class ConversationFragment : Fragment() {
                             ) {
                                 SystemPromptPickerRow(
                                     prompts = recentSystemPrompts,
-                                    selectedText = systemPrompt,                                    onPick = { viewModel.applySystemPrompt(it.id, it.text) },
+                                    selectedText = systemPrompt,
+                                    onPick = { viewModel.applySystemPrompt(it.id, it.text) },
                                     modifier = Modifier.padding(bottom = 8.dp)
                                 )
                             }
