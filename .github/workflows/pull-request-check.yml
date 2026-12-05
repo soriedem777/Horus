@@ -74,6 +74,17 @@ jobs:
       run: ./gradlew app:testDebugUnitTest -PskipScreenshots
     - name: Run lint
       run: ./gradlew app:lintDebug
+    # The managed API 35 emulator image plus the Vulkan/NDK build can
+    # exceed the free disk left on the hosted runner after unit tests and lint.
+    # Remove unrelated preinstalled toolchains before downloading the emulator.
+    - name: Free runner disk space for Android emulator
+      run: |
+        set -eu
+        df -h /
+        sudo rm -rf /usr/share/dotnet /usr/local/share/powershell
+        sudo apt-get clean
+        sudo rm -rf /var/lib/apt/lists/*
+        df -h /
     - name: Run connected android tests
       run: ./gradlew app:mvdApi35Check -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect --stacktrace --info
 
