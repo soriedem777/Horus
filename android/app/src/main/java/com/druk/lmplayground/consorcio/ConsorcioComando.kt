@@ -32,6 +32,7 @@ object ConsorcioComando {
     fun normalizar(s: String): String =
         Normalizer.normalize(s.lowercase(Locale.ROOT), Normalizer.Form.NFD)
             .replace(Regex("""\p{M}+"""), "")
+            .replace(Regex("""\s*(?:por\s*cento|porcento|percento)"""), "%")
 
     fun interpretar(texto: String, grupos: List<Grupo>): Pedido {
         val t = normalizar(texto)
@@ -40,11 +41,26 @@ object ConsorcioComando {
             for (i in r) sb.setCharAt(i, ' ')
         }
 
-        // grupo
+        // grupo (aceita "grupo 7759", "grupo 7.759", "grupo 707", ou só "no 7759")
         var grupo: String? = null
-        Regex("""grupos?\s*(?:n[o.]*\s*)?(\d{3,4})\b""").find(t)?.let {
-            grupo = it.groupValues[1]
+        val conhecidos = grupos.map { it.numero }
+        fun acha(n: String): String? {
+            val d = n.replace(".", "")
+            return conhecidos.firstOrNull { it == d || it.trimStart('0') == d.trimStart('0') }
+        }
+        Regex("""grupos?\s*(?:n[o.]*\s*)?(\d{1,2}\.?\d{3}|\d{3,4})\b""").find(t)?.let {
+            grupo = acha(it.groupValues[1]) ?: it.groupValues[1].replace(".", "")
             apagar(it.range)
+        }
+        if (grupo == null) {
+            for (m in Regex("""\b(?:no|na|do|da|de|em)\s+(\d{1,2}\.?\d{3}|\d{3,4})\b""").findAll(t)) {
+                val g = acha(m.groupValues[1])
+                if (g != null) {
+                    grupo = g
+                    apagar(m.range)
+                    break
+                }
+            }
         }
 
         // código da carta (ex.: a606, 6238) — só os que existem nas tabelas
@@ -134,6 +150,13 @@ object ConsorcioComando {
             if (v >= 1000.0) {
                 valor = v
                 break
+            }
+        }
+        // falado "385" querendo dizer 385 mil
+        if (valor == null && Regex("""maos?|carta|credito|precisa|liquid""").containsMatchIn(t)) {
+            Regex("""\b(\d{2,3})\b(?!\s*%)""").findAll(resto).firstOrNull()?.let {
+                val n = it.groupValues[1].toInt()
+                if (n in 10..999) valor = n * 1000.0
             }
         }
 

@@ -21,8 +21,9 @@ object ConsorcioAgente {
         val p = ConsorcioComando.interpretar(texto, grupos)
         p.duvida?.let { return it }
 
+        val ehImovel = p.imovel || (p.grupo == null && (p.prazo ?: 0) >= 150)
         var alvo = grupos.filter { it.tipo != "imovel" }
-        if (p.imovel) {
+        if (ehImovel) {
             alvo = grupos.filter { it.tipo == "imovel" }
             if (alvo.isEmpty()) {
                 return "Ainda não tenho tabelas de grupos de imóvel cadastradas. " +
@@ -47,7 +48,10 @@ object ConsorcioAgente {
         if (p.valorEmMaos != null) return emMaos(p, p.valorEmMaos, alvo)
         if (p.cotas != null && p.cotas > 1 && p.credito != null) return combinacao(p, p.credito, p.cotas, alvo)
 
-        if (p.codigoCarta == null && p.credito == null) return AJUDA
+        if (p.codigoCarta == null && p.credito == null) {
+            if (p.grupo != null || p.temLance || p.prazo != null) return faltaCarta(p, alvo)
+            return AJUDA
+        }
 
         val achados = mutableListOf<Pair<Grupo, Carta>>()
         for (g in alvo) {
@@ -62,6 +66,25 @@ object ConsorcioAgente {
         val blocos = achados.map { (g, c) -> blocoCarta(p, g, c) }
         val rodape = if (!p.temLance && !p.semLance) "\n\n$PERGUNTA_LANCE" else ""
         return blocos.joinToString("\n\n———\n\n") + rodape
+    }
+
+    private fun faltaCarta(p: Pedido, alvo: List<Grupo>): String {
+        val sb = StringBuilder("Entendi o pedido, só falta eu saber a carta.\n")
+        if (p.temLance) sb.append("Lance: ")
+            .append(listOfNotNull(
+                p.embutidoPct?.let { "${(it * 100).toInt()}% embutido" },
+                p.proprioPct?.let { "${(it * 100).toInt()}% do bolso" },
+                if (p.lanceMaximo) "teto do grupo" else null,
+            ).joinToString(" + ")).append("\n")
+        sb.append("\nQual o crédito da carta (ou o valor que o cliente quer na mão)? Cartas disponíveis:\n")
+        for (g in alvo.take(3)) {
+            sb.append("\nGrupo ${g.numero} (prazos ${g.prazos.joinToString(", ")}):\n")
+            sb.append(g.cartas.joinToString(", ") { ConsorcioEngine.moeda(it.credito) })
+            sb.append("\n")
+        }
+        if (alvo.size > 3) sb.append("\n(e mais ${alvo.size - 3} grupos; diga o número do grupo)\n")
+        if (p.prazo == null) sb.append("\nTambém me diga o prazo em meses.")
+        return sb.toString().trimEnd()
     }
 
     private fun lanceDoGrupo(p: Pedido, g: Grupo): Pair<Double, Double> {
