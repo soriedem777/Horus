@@ -11,10 +11,10 @@ import com.druk.lmplayground.models.ModelInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -68,9 +68,7 @@ class RagRepositoryTest {
     private lateinit var db: AppDatabase
     private lateinit var embedder: FakeEmbedder
     private lateinit var scope: CoroutineScope
-    private lateinit var collectorScope: CoroutineScope
     private lateinit var repository: RagRepository
-    private val failures = mutableListOf<RagRepository.IndexingFailure>()
 
     @Before
     fun setUp() {
@@ -82,17 +80,10 @@ class RagRepositoryTest {
         // Unconfined: indexing jobs run to completion inside attachDocument.
         scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher())
         repository = RagRepository(app, db.ragDao(), embedder, scope)
-        // Failure events land here. Separate scope: the collector never
-        // completes, so it must not be one of the children attachAndAwait
-        // joins.
-        failures.clear()
-        collectorScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher())
-        collectorScope.launch { repository.indexingFailures.collect { failures.add(it) } }
     }
 
     @After
     fun tearDown() {
-        collectorScope.cancel()
         db.close()
     }
 
@@ -109,6 +100,9 @@ class RagRepositoryTest {
         )
         id
     }
+
+    private suspend fun awaitIndexingFailure(): RagRepository.IndexingFailure =
+        withTimeout(1_000) { repository.indexingFailures.first() }
 
     private fun writeTextFile(name: String, content: String): Uri {
         val file = File(app.cacheDir, name)
@@ -192,8 +186,8 @@ class RagRepositoryTest {
         // No chip left behind — the failure arrives as a one-shot event.
         assertEquals(null, db.ragDao().getDocument(docId))
         assertEquals(
-            listOf(RagRepository.IndexingFailure("data.bin", "UNSUPPORTED")),
-            failures,
+            RagRepository.IndexingFailure("data.bin", "UNSUPPORTED"),
+            awaitIndexingFailure(),
         )
         assertFalse(repository.hasReadyDocuments(sessionId))
     }
@@ -206,7 +200,7 @@ class RagRepositoryTest {
         val docId = attachAndAwait(sessionId, writeTextFile("t.txt", "some text"), "t.txt")
 
         assertEquals(null, db.ragDao().getDocument(docId))
-        assertEquals(RagRepository.ERROR_EMBEDDING, failures.single().reasonCode)
+        assertEquals(RagRepository.ERROR_EMBEDDING, awaitIndexingFailure().reasonCode)
     }
 
     @Test
@@ -220,7 +214,7 @@ class RagRepositoryTest {
         )
 
         assertEquals(null, db.ragDao().getDocument(docId))
-        assertEquals("TOO_LARGE", failures.single().reasonCode)
+        assertEquals("TOO_LARGE", awaitIndexingFailure().reasonCode)
     }
 
     @Test
