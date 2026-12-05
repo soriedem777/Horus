@@ -55,6 +55,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -297,8 +299,7 @@ class ConversationFragment : Fragment() {
             val sessionModelHint by viewModel.sessionModelHint.observeAsState()
             val visionModuleHint by viewModel.visionModuleHint.observeAsState()
             val systemPrompt by viewModel.systemPrompt.observeAsState("")
-            val systemPromptId by viewModel.systemPromptId.observeAsState()
-            val recentSystemPrompts by viewModel.recentSystemPrompts.observeAsState(emptyList())
+            val systemPromptId by viewModel.systemPromptId.observeAsState()            val recentSystemPrompts by viewModel.recentSystemPrompts.observeAsState(emptyList())
             val userError by viewModel.userError.observeAsState()
             val notice by viewModel.notice.observeAsState()
             val pendingRamWarning by viewModel.pendingRamWarning.observeAsState()
@@ -365,6 +366,29 @@ class ConversationFragment : Fragment() {
                 val jumpEnabled by remember {
                     derivedStateOf { scrollState.canScrollForward }
                 }
+
+                // The brain is a session-opening visual layer, not a message-count
+                // decoration. Keep it present while a session is opened (including
+                // restored history); only a direct user drag begins its fade-out.
+                var brainHasBeenDismissed by remember(currentSessionId) {
+                    mutableStateOf(false)
+                }
+                LaunchedEffect(currentSessionId, scrollState) {
+                    scrollState.interactionSource.interactions.collect { interaction ->
+                        if (interaction is DragInteraction.Start) {
+                            brainHasBeenDismissed = true
+                        }
+                    }
+                }
+                val brainScrollDistance = (
+                    scrollState.firstVisibleItemIndex * 280f +
+                        scrollState.firstVisibleItemScrollOffset
+                    ).coerceAtLeast(0f)
+                val brainScrollProgress = (brainScrollDistance / 560f).coerceIn(0f, 1f)
+                val brainAlpha by animateFloatAsState(
+                    targetValue = if (brainHasBeenDismissed) 1f - brainScrollProgress else 1f,
+                    label = "isisBrainScrollFade"
+                )
 
                 // Restore the pre-frost behavior: the top bar is flush (no
                 // tint/elevation) while the list is at the very top, and only
@@ -597,8 +621,7 @@ class ConversationFragment : Fragment() {
                                     dictationModel.name,
                                     dictationModel.description.substringAfterLast("· "),
                                 )
-                            )
-                        },
+                            )                        },
                         confirmButton = {
                             TextButton(onClick = {
                                 showDictationDownloadPrompt = false
@@ -741,12 +764,27 @@ class ConversationFragment : Fragment() {
                                 WhatsNewText()
                             }
                         } else {
+                            // Independent decorative layer: drawn before Messages,
+                            // so every bubble, token stream and long answer stays
+                            // above it. Its alpha responds only to the user's scroll.
+                            if (modelInfo != null) {
+                                IsisBrainHeader(
+                                    state = isisNeuralState,
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = topBarHeight + 48.dp)
+                                        .graphicsLayer { alpha = brainAlpha }
+                                )
+                            }
                             Messages(
                                 messages = messages,
                                 modifier = Modifier.fillMaxSize(),
                                 scrollState = scrollState,
                                 contentPadding = PaddingValues(
-                                    top = topBarHeight + if (modelInfo != null && messages.size <= 2) 410.dp else 0.dp,
+                                    // Reserve the header's visual area independently
+                                    // of message count/history so content never starts
+                                    // underneath the brain or the top app bar.
+                                    top = topBarHeight + if (modelInfo != null) 410.dp else 0.dp,
                                     bottom = bottomBarHeight
                                 ),
                                 bottomInset = bottomBarHeight,
@@ -794,18 +832,6 @@ class ConversationFragment : Fragment() {
                                         startActivity(intent)
                                     } catch (_: Exception) { }
                                 }
-                            )
-                        }
-
-                        // Keep the large Ísis brain through the opening exchange.
-                        // Once more than two messages exist, remove it and return the
-                        // full viewport to the conversation.
-                        if (modelInfo != null && messages.size <= 2) {
-                            IsisBrainHeader(
-                                state = isisNeuralState,
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .padding(top = topBarHeight + 48.dp)
                             )
                         }
 
@@ -897,8 +923,7 @@ class ConversationFragment : Fragment() {
                                     UserInputStatus.NOT_LOADED
                                 else if (isGenerating == true)
                                     UserInputStatus.GENERATING
-                                else
-                                    UserInputStatus.IDLE,
+                                else                                    UserInputStatus.IDLE,
                                 supportsThinking = thinkingToggleable,
                                 thinkingEnabled = thinkingEnabled,
                                 onThinkingToggle = { viewModel.toggleThinking() },
