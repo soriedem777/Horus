@@ -97,6 +97,15 @@ jobs:
       run: ./gradlew app:lintDebug
     - name: Run connected android tests
       run: ./gradlew app:mvdApi35Check -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect --stacktrace --info
+    - name: Assemble installable debug APKs
+      run: ./gradlew app:assembleDebug --stacktrace
+    - name: Upload Android debug APKs
+      uses: actions/upload-artifact@v4
+      with:
+        name: horus-android-debug-apks
+        path: android/app/build/outputs/apk/debug/*.apk
+        if-no-files-found: error
+        retention-days: 7
 
   iOSTest:
     defaults:
