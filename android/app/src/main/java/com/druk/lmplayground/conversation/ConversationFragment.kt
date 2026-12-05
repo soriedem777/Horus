@@ -746,7 +746,7 @@ class ConversationFragment : Fragment() {
                                 modifier = Modifier.fillMaxSize(),
                                 scrollState = scrollState,
                                 contentPadding = PaddingValues(
-                                    top = topBarHeight,
+                                    top = topBarHeight + if (modelInfo != null && messages.size <= 2) 410.dp else 0.dp,
                                     bottom = bottomBarHeight
                                 ),
                                 bottomInset = bottomBarHeight,
@@ -794,6 +794,18 @@ class ConversationFragment : Fragment() {
                                         startActivity(intent)
                                     } catch (_: Exception) { }
                                 }
+                            )
+                        }
+
+                        // Keep the large Ísis brain through the opening exchange.
+                        // Once more than two messages exist, remove it and return the
+                        // full viewport to the conversation.
+                        if (modelInfo != null && messages.size <= 2) {
+                            IsisBrainHeader(
+                                state = isisNeuralState,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = topBarHeight + 48.dp)
                             )
                         }
 
