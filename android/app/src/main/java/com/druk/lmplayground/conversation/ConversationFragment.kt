@@ -797,6 +797,18 @@ class ConversationFragment : Fragment() {
                             )
                         }
 
+                        // Ísis welcome artwork is shown only on an empty conversation.
+                        // As soon as a message arrives, it disappears so long answers
+                        // receive the full chat viewport and normal scrolling space.
+                        if (modelInfo != null && messages.isEmpty()) {
+                            IsisBrainHeader(
+                                state = isisNeuralState,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = topBarHeight + 8.dp)
+                            )
+                        }
+
                         // ---- Frosted top bar, floating over the content ----
                         ConversationBar(
                             modelInfo = modelInfo,
