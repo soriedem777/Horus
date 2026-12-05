@@ -1,0 +1,84 @@
+name: Isis Visual Android Validation
+
+on:
+  push:
+    branches:
+      - feat/isis-reference-visual-2026
+    paths:
+      - 'android/**'
+      - '.github/workflows/isis-visual-validation.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'android/**'
+      - '.github/workflows/isis-visual-validation.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android unit tests, lint and APK
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: android
+
+    steps:
+      - name: Checkout with submodules
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: '21'
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Install pinned NDK and Vulkan build dependencies
+        run: |
+          set -euxo pipefail
+          SDKMANAGER="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
+          printf 'y\n' | "$SDKMANAGER" --install "ndk;27.2.12479018" >/dev/null
+          GLSLC="$ANDROID_HOME/ndk/27.2.12479018/shader-tools/linux-x86_64/glslc"
+          test -x "$GLSLC"
+          echo "VULKAN_GLSLC=$GLSLC" >> "$GITHUB_ENV"
+          sudo apt-get update
+          sudo apt-get install -y libvulkan-dev spirv-headers
+          VKINC="$RUNNER_TEMP/vk-headers/include"
+          mkdir -p "$VKINC"
+          for d in vulkan vk_video spirv; do
+            if [ -d "/usr/include/$d" ]; then cp -r "/usr/include/$d" "$VKINC/"; fi
+          done
+          test -f "$VKINC/vulkan/vulkan.hpp"
+          test -f "$VKINC/spirv/unified1/spirv.hpp"
+          SPIRV_CFG="$(find /usr -name SPIRV-HeadersConfig.cmake 2>/dev/null | head -1)"
+          test -n "$SPIRV_CFG"
+          echo "VULKAN_HEADERS_DIR=$VKINC" >> "$GITHUB_ENV"
+          echo "SPIRV_HEADERS_INCLUDE_DIR=$VKINC" >> "$GITHUB_ENV"
+          echo "SPIRV_HEADERS_DIR=$(dirname "$SPIRV_CFG")" >> "$GITHUB_ENV"
+
+      - name: Run Android unit tests
+        run: ./gradlew app:testDebugUnitTest -PskipScreenshots --stacktrace
+
+      - name: Run Android lint
+        run: ./gradlew app:lintDebug --stacktrace
+
+      - name: Assemble debug APKs
+        run: ./gradlew app:assembleDebug --stacktrace
+
+      - name: Upload installable debug APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: isis-android-debug-apks
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
