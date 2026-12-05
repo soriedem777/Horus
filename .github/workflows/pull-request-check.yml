@@ -75,7 +75,7 @@ jobs:
     - name: Run lint
       run: ./gradlew app:lintDebug
     - name: Run connected android tests
-      run: ./gradlew app:mvdApi35Check
+      run: ./gradlew app:mvdApi35Check -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect --stacktrace --info
 
   iOSTest:
     defaults:
