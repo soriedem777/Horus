@@ -62,6 +62,13 @@ object ConsorcioComando {
                 }
             }
         }
+        // o número do grupo, repetido em outro lugar da frase, nunca é valor em reais
+        if (grupo != null) {
+            for (m in Regex("""grupos?\s*(?:n[o.]*\s*)?(\d{1,2}\.?\d{3}|\d{3,4})\b|\b(\d{1,2}\.?\d{3}|\d{3,4})\b""").findAll(t)) {
+                val n = m.groupValues[1].ifEmpty { m.groupValues[2] }
+                if (acha(n) == grupo) apagar(m.range)
+            }
+        }
 
         // código da carta (ex.: a606, 6238) — só os que existem nas tabelas
         var codigo: String? = null
