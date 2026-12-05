@@ -58,6 +58,20 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
     private val notifications = InferenceNotificationUpdater(app, llamaCpp)
 
     private val _isGenerating = MutableLiveData(false)
+    private val _isisNeuralState = MutableLiveData(IsisNeuralState.IDLE)
+    private val neuralStateLock = Any()
+    private var currentIsisNeuralState = IsisNeuralState.IDLE
+
+    private fun dispatchIsisNeuralEvent(event: IsisNeuralEvent) {
+        val next = synchronized(neuralStateLock) {
+            reduceIsisNeuralState(currentIsisNeuralState, event).also {
+                currentIsisNeuralState = it
+            }
+        }
+        if (_isisNeuralState.value != next) {
+            _isisNeuralState.postValue(next)
+        }
+    }
     private val _isModelReady = MutableLiveData(false)
     private val _modelLoadingProgress = MutableLiveData(0f)
     private val _loadedModel = MutableLiveData<ModelInfo?>(null)
@@ -251,6 +265,11 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
             responseTokens: Int,
             thinkingJustStarted: Boolean,
         ) {
+            if (responseTokens > 0) {
+                dispatchIsisNeuralEvent(IsisNeuralEvent.RESPONSE_TOKEN)
+            } else if (thinkingJustStarted) {
+                dispatchIsisNeuralEvent(IsisNeuralEvent.THINKING_RESTARTED)
+            }
             Snapshot.withMutableSnapshot {
                 if (thinkingJustStarted) {
                     uiState.markThinkingStarted()
@@ -270,13 +289,16 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
         }
 
         override fun onThinkingRestarted() {
+            dispatchIsisNeuralEvent(IsisNeuralEvent.THINKING_RESTARTED)
             Snapshot.withMutableSnapshot {
                 uiState.markThinkingStarted()
             }
         }
 
         override fun onTurnAborted(messageId: Long) {
+            var abortedOurMessage = false
             Snapshot.withMutableSnapshot {
+                abortedOurMessage = uiState.messages.lastOrNull()?.id == messageId
                 // Drop the empty assistant placeholder so the chat
                 // doesn't sit forever on a half-blank bubble.
                 if (uiState.messages.lastOrNull()?.id == messageId) {
@@ -284,9 +306,11 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
                 }
             }
             _isGenerating.postValue(false)
+            if (abortedOurMessage) dispatchIsisNeuralEvent(IsisNeuralEvent.ABORTED)
         }
 
         override fun onUserError(message: String) {
+            dispatchIsisNeuralEvent(IsisNeuralEvent.ABORTED)
             _userError.postValue(message)
         }
 
@@ -319,6 +343,7 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
             Snapshot.withMutableSnapshot {
                 uiState.finalizeLastMessage()
             }
+            dispatchIsisNeuralEvent(IsisNeuralEvent.FINISHED)
             _isGenerating.postValue(false)
             // Generation (or cancellation) is done — freeze the
             // silent notification on "Response ready" with the
@@ -377,6 +402,7 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
 
 
     val isGenerating: LiveData<Boolean> = _isGenerating
+    val isisNeuralState: LiveData<IsisNeuralState> = _isisNeuralState
     val isModelReady: LiveData<Boolean> = _isModelReady
     val modelLoadingProgress: LiveData<Float> = _modelLoadingProgress
     val loadedModel: LiveData<ModelInfo?> = _loadedModel
@@ -793,6 +819,7 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
             )
         }
 
+        dispatchIsisNeuralEvent(IsisNeuralEvent.STARTED)
         _isGenerating.postValue(true)
         // Marker on the assistant placeholder we just added — used by the
         // cleanup path below to confirm the still-active message in

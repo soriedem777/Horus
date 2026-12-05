@@ -10,8 +10,9 @@ import com.druk.lmplayground.data.RagDao
 import com.druk.lmplayground.data.RagDocumentEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -43,12 +44,12 @@ class RagRepository(
     data class IndexingFailure(val displayName: String, val reasonCode: String)
 
     /**
-     * One event per failed indexing attempt (the document row is already
-     * gone by then). Buffered so an emit without an active collector
-     * isn't lost to a momentary resubscribe gap.
+     * One event per failed indexing attempt. A channel retains events while
+     * the UI collector is temporarily stopped (unlike SharedFlow with replay=0).
+     * The repository exposes a single-consumer stream for one-shot UI events.
      */
-    private val _indexingFailures = MutableSharedFlow<IndexingFailure>(extraBufferCapacity = 4)
-    val indexingFailures: SharedFlow<IndexingFailure> = _indexingFailures
+    private val _indexingFailures = Channel<IndexingFailure>(Channel.BUFFERED)
+    val indexingFailures: Flow<IndexingFailure> = _indexingFailures.receiveAsFlow()
 
     fun observeDocuments(sessionId: String): LiveData<List<RagDocumentEntity>> =
         ragDao.observeDocuments(sessionId)
@@ -221,7 +222,7 @@ class RagRepository(
         reasonCode: String,
     ) {
         ragDao.deleteDocument(documentId)
-        _indexingFailures.tryEmit(IndexingFailure(displayName, reasonCode))
+        _indexingFailures.send(IndexingFailure(displayName, reasonCode))
     }
 
     private fun dot(a: FloatArray, b: FloatArray): Float {

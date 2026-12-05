@@ -42,6 +42,7 @@ const val ConversationBarTestTag = "ConversationBarTestTag"
 fun ConversationBar(
     modelInfo: ModelInfo?,
     modelStatus: String? = null,
+    isisNeuralState: IsisNeuralState = IsisNeuralState.IDLE,
     modifier: Modifier = Modifier,
     colors: TopAppBarColors? = null,
     showNavIcon: Boolean = true,
@@ -151,6 +152,7 @@ fun ConversationBar(
             }
         },
         actions = {
+            IsisNeuralIndicator(state = isisNeuralState)
             IconButton(onClick = onNewSessionPressed) {
                 Icon(
                     imageVector = Icons.Outlined.EditNote,
