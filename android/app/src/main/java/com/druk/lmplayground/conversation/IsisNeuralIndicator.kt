@@ -116,3 +116,75 @@ fun IsisNeuralIndicator(
         }
     }
 }
+
+
+/**
+ * Compact neural-brain artwork for the empty chat state.
+ * It is deliberately removed when the first message arrives, preserving
+ * the full viewport for long assistant responses.
+ */
+@Composable
+fun IsisBrainHeader(
+    state: IsisNeuralState,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "isis-brain-header")
+    val speed = if (state == IsisNeuralState.THINKING) 700 else 1800
+    val pulse by transition.animateFloat(
+        initialValue = 0.72f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = speed, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "isis-brain-pulse"
+    )
+    val cyan = androidx.compose.ui.graphics.Color(0xFF54DFFF)
+    val blue = androidx.compose.ui.graphics.Color(0xFF438DFF)
+
+    Canvas(modifier = modifier.size(width = 224.dp, height = 154.dp)) {
+        val w = size.width
+        val h = size.height
+        val glow = cyan.copy(alpha = 0.08f + pulse * 0.06f)
+        drawCircle(glow, radius = w * 0.36f, center = Offset(w * 0.5f, h * 0.52f))
+
+        val left = Path().apply {
+            moveTo(w * 0.49f, h * 0.18f)
+            cubicTo(w * 0.39f, h * 0.04f, w * 0.22f, h * 0.10f, w * 0.20f, h * 0.27f)
+            cubicTo(w * 0.08f, h * 0.31f, w * 0.10f, h * 0.51f, w * 0.19f, h * 0.57f)
+            cubicTo(w * 0.13f, h * 0.73f, w * 0.28f, h * 0.86f, w * 0.43f, h * 0.78f)
+            cubicTo(w * 0.49f, h * 0.75f, w * 0.50f, h * 0.64f, w * 0.50f, h * 0.56f)
+            lineTo(w * 0.50f, h * 0.22f)
+            close()
+        }
+        val right = Path().apply {
+            moveTo(w * 0.51f, h * 0.18f)
+            cubicTo(w * 0.61f, h * 0.04f, w * 0.78f, h * 0.10f, w * 0.80f, h * 0.27f)
+            cubicTo(w * 0.92f, h * 0.31f, w * 0.90f, h * 0.51f, w * 0.81f, h * 0.57f)
+            cubicTo(w * 0.87f, h * 0.73f, w * 0.72f, h * 0.86f, w * 0.57f, h * 0.78f)
+            cubicTo(w * 0.51f, h * 0.75f, w * 0.50f, h * 0.64f, w * 0.50f, h * 0.56f)
+            lineTo(w * 0.50f, h * 0.22f)
+            close()
+        }
+        val outline = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.8.dp.toPx())
+        drawPath(left, blue.copy(alpha = 0.82f * pulse), style = outline)
+        drawPath(right, cyan.copy(alpha = 0.82f * pulse), style = outline)
+        drawLine(cyan.copy(alpha = 0.65f), Offset(w * 0.5f, h * 0.18f), Offset(w * 0.5f, h * 0.78f), 1.2.dp.toPx())
+
+        val nodes = listOf(
+            0.29f to 0.29f, 0.40f to 0.22f, 0.34f to 0.43f, 0.24f to 0.52f,
+            0.39f to 0.62f, 0.31f to 0.72f, 0.44f to 0.75f,
+            0.71f to 0.29f, 0.60f to 0.22f, 0.66f to 0.43f, 0.76f to 0.52f,
+            0.61f to 0.62f, 0.69f to 0.72f, 0.56f to 0.75f
+        ).map { (x, y) -> Offset(w * x, h * y) }
+        val links = listOf(0 to 1, 0 to 2, 2 to 3, 2 to 4, 4 to 5, 4 to 6,
+            7 to 8, 7 to 9, 9 to 10, 9 to 11, 11 to 12, 11 to 13, 2 to 9, 4 to 11)
+        links.forEach { (a, b) ->
+            drawLine(blue.copy(alpha = 0.30f + pulse * 0.22f), nodes[a], nodes[b], 1.dp.toPx())
+        }
+        nodes.forEachIndexed { index, point ->
+            val color = if (index % 2 == 0) cyan else blue
+            drawCircle(color.copy(alpha = 0.62f + pulse * 0.35f), radius = (2.0f + pulse) * density, center = point)
+        }
+    }
+}
