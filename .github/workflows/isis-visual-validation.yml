@@ -10,6 +10,7 @@ on:
   pull_request:
     branches:
       - main
+      - feat/isis-neural-indicator
     paths:
       - 'android/**'
       - '.github/workflows/isis-visual-validation.yml'
