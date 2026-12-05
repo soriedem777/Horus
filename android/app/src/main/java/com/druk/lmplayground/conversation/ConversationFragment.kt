@@ -63,6 +63,11 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
@@ -727,6 +732,47 @@ class ConversationFragment : Fragment() {
                         color = colorScheme.background
                     ) {
                     Box(modifier = Modifier.fillMaxSize()) {
+                        // ---- Cenário neural: fundo degradê azul + cérebro animado ----
+                        val brainHeight =
+                            (LocalConfiguration.current.screenHeightDp * 0.34f).dp
+                        if (colorScheme.background.luminance() < 0.5f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color(0xFF050A14), Color(0xFF08121F))
+                                        )
+                                    )
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.radialGradient(
+                                            colors = listOf(Color(0x6638BDF8), Color.Transparent),
+                                            center = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
+                                            radius = 1100f
+                                        )
+                                    )
+                            )
+                        }
+                        if (modelInfo != null || messages.isNotEmpty()) {
+                            val brainAlpha by animateFloatAsState(
+                                targetValue = if (isScrolled) 0.2f else 1f,
+                                label = "brainAlpha"
+                            )
+                            NeuralBrainBackdrop(
+                                state = isisNeuralState,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = topBarHeight + 4.dp)
+                                    .fillMaxWidth(0.88f)
+                                    .height(brainHeight)
+                                    .alpha(brainAlpha)
+                            )
+                        }
+
                         // ---- Background (haze source): full-bleed content the
                         // frosted bars blur. Content padding keeps the first and
                         // last messages clear of the floating chrome.
@@ -746,7 +792,7 @@ class ConversationFragment : Fragment() {
                                 modifier = Modifier.fillMaxSize(),
                                 scrollState = scrollState,
                                 contentPadding = PaddingValues(
-                                    top = topBarHeight,
+                                    top = topBarHeight + brainHeight,
                                     bottom = bottomBarHeight
                                 ),
                                 bottomInset = bottomBarHeight,
@@ -797,17 +843,6 @@ class ConversationFragment : Fragment() {
                             )
                         }
 
-                        // Ísis welcome artwork is shown only on an empty conversation.
-                        // As soon as a message arrives, it disappears so long answers
-                        // receive the full chat viewport and normal scrolling space.
-                        if (modelInfo != null && messages.isEmpty()) {
-                            IsisBrainHeader(
-                                state = isisNeuralState,
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .padding(top = topBarHeight + 8.dp)
-                            )
-                        }
 
                         // ---- Frosted top bar, floating over the content ----
                         ConversationBar(
