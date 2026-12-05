@@ -68,7 +68,9 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
                 currentIsisNeuralState = it
             }
         }
-        _isisNeuralState.postValue(next)
+        if (_isisNeuralState.value != next) {
+            _isisNeuralState.postValue(next)
+        }
     }
     private val _isModelReady = MutableLiveData(false)
     private val _modelLoadingProgress = MutableLiveData(0f)
@@ -287,7 +289,7 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
         }
 
         override fun onThinkingRestarted() {
-            _isisNeuralState.postValue(IsisNeuralState.THINKING)
+            dispatchIsisNeuralEvent(IsisNeuralEvent.THINKING_RESTARTED)
             Snapshot.withMutableSnapshot {
                 uiState.markThinkingStarted()
             }
@@ -308,6 +310,7 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
         }
 
         override fun onUserError(message: String) {
+            dispatchIsisNeuralEvent(IsisNeuralEvent.ABORTED)
             _userError.postValue(message)
         }
 
