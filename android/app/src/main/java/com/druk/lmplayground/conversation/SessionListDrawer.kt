@@ -50,6 +50,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.druk.lmplayground.R
+import androidx.navigation.Navigation
+import androidx.compose.ui.platform.LocalView
 import com.druk.lmplayground.data.ChatSessionEntity
 
 @Composable
@@ -185,6 +187,15 @@ private fun SessionListContent(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f)
                 )
+                val agenteView = LocalView.current
+                TextButton(onClick = {
+                    try {
+                        Navigation.findNavController(agenteView).navigate(R.id.nav_agent)
+                    } catch (_: Exception) {
+                    }
+                }) {
+                    Text("Agente IA")
+                }
                 IconButton(onClick = onSettingsClicked) {
                     Icon(
                         imageVector = Icons.Outlined.Settings,
