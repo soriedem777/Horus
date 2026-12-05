@@ -297,10 +297,10 @@ class ConversationFragment : Fragment() {
             val currentSessionId by viewModel.currentSessionId.observeAsState()
             val generationParams by viewModel.generationParams.observeAsState(GenerationParams())
             val maxContextSize by viewModel.maxContextSize.observeAsState(4096)
-            val sessionModelHint by viewModel.sessionModelHint.observeAsState()
-            val visionModuleHint by viewModel.visionModuleHint.observeAsState()
+            val sessionModelHint by viewModel.sessionModelHint.observeAsState()            val visionModuleHint by viewModel.visionModuleHint.observeAsState()
             val systemPrompt by viewModel.systemPrompt.observeAsState("")
-            val systemPromptId by viewModel.systemPromptId.observeAsState()            val recentSystemPrompts by viewModel.recentSystemPrompts.observeAsState(emptyList())
+            val systemPromptId by viewModel.systemPromptId.observeAsState()
+            val recentSystemPrompts by viewModel.recentSystemPrompts.observeAsState(emptyList())
             val userError by viewModel.userError.observeAsState()
             val notice by viewModel.notice.observeAsState()
             val pendingRamWarning by viewModel.pendingRamWarning.observeAsState()
@@ -597,8 +597,7 @@ class ConversationFragment : Fragment() {
                         },
                         confirmButton = {
                             TextButton(onClick = { viewModel.confirmEmbeddingModelDownload() }) {
-                                Text(stringResource(R.string.download_model))
-                            }
+                                Text(stringResource(R.string.download_model))                            }
                         },
                         dismissButton = {
                             TextButton(onClick = { viewModel.dismissEmbeddingModelPrompt() }) {
@@ -622,7 +621,8 @@ class ConversationFragment : Fragment() {
                                     dictationModel.name,
                                     dictationModel.description.substringAfterLast("· "),
                                 )
-                            )                        },
+                            )
+                        },
                         confirmButton = {
                             TextButton(onClick = {
                                 showDictationDownloadPrompt = false
@@ -897,8 +897,7 @@ class ConversationFragment : Fragment() {
                             ) {
                                 SystemPromptPickerRow(
                                     prompts = recentSystemPrompts,
-                                    selectedText = systemPrompt,
-                                    onPick = { viewModel.applySystemPrompt(it.id, it.text) },
+                                    selectedText = systemPrompt,                                    onPick = { viewModel.applySystemPrompt(it.id, it.text) },
                                     modifier = Modifier.padding(bottom = 8.dp)
                                 )
                             }
@@ -924,7 +923,8 @@ class ConversationFragment : Fragment() {
                                     UserInputStatus.NOT_LOADED
                                 else if (isGenerating == true)
                                     UserInputStatus.GENERATING
-                                else                                    UserInputStatus.IDLE,
+                                else
+                                    UserInputStatus.IDLE,
                                 supportsThinking = thinkingToggleable,
                                 thinkingEnabled = thinkingEnabled,
                                 onThinkingToggle = { viewModel.toggleThinking() },
