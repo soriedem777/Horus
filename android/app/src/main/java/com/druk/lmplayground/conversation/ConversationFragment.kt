@@ -746,7 +746,7 @@ class ConversationFragment : Fragment() {
                                 modifier = Modifier.fillMaxSize(),
                                 scrollState = scrollState,
                                 contentPadding = PaddingValues(
-                                    top = topBarHeight + if (modelInfo != null && messages.size <= 2) 390.dp else 0.dp,
+                                    top = topBarHeight + if (modelInfo != null && messages.size <= 2) 410.dp else 0.dp,
                                     bottom = bottomBarHeight
                                 ),
                                 bottomInset = bottomBarHeight,
@@ -797,9 +797,9 @@ class ConversationFragment : Fragment() {
                             )
                         }
 
-                        // Ísis welcome artwork is shown only on an empty conversation.
-                        // As soon as a message arrives, it disappears so long answers
-                        // receive the full chat viewport and normal scrolling space.
+                        // Keep the large Ísis brain through the opening exchange.
+                        // Once more than two messages exist, remove it and return the
+                        // full viewport to the conversation.
                         if (modelInfo != null && messages.size <= 2) {
                             IsisBrainHeader(
                                 state = isisNeuralState,
