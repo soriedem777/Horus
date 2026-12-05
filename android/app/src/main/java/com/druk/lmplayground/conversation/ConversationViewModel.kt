@@ -3,6 +3,7 @@ package com.druk.lmplayground.conversation
 import android.app.Application
 import android.text.format.Formatter
 import androidx.annotation.MainThread
+import com.druk.lmplayground.consorcio.RoteadorHorus
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
@@ -206,6 +207,7 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
 
         override fun onModelReady(model: ModelInfo) {
             _isModelReady.postValue(true)
+            RoteadorHorus.guardarModelo(app, model.filename)
             // Update session model info if we have an active session
             val sessionId = _currentSessionId.value
             if (sessionId != null) {
@@ -537,6 +539,36 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Mostra e salva uma resposta pronta (sem passar pela IA). */
+    private fun responderDireto(userMessage: Message, resposta: String) {
+        val assistant = Message("Assistant", resposta)
+        Snapshot.withMutableSnapshot {
+            uiState.addMessage(userMessage.copy(imageUri = null, imagePath = null))
+            uiState.addMessage(assistant)
+        }
+        viewModelScope.launch {
+            try {
+                val sid = ensureSession(userMessage)
+                sessionStore.persistMessage(sid, userMessage)
+                sessionStore.persistMessage(sid, assistant)
+                sessionStore.touchSessionTimestamp(sid)
+            } catch (_: Throwable) { /* best-effort */ }
+        }
+    }
+
+    // Ao abrir o app, carrega sozinho o último modelo usado (se o arquivo ainda existir).
+    init {
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(1200)
+            if (runtime.model != null || _loadedModel.value != null || _currentSessionId.value != null) return@launch
+            val arq = RoteadorHorus.ultimoModelo(app) ?: return@launch
+            val existe = try {
+                withContext(Dispatchers.IO) { storageRepository.getModelFiles().any { it.name == arq } }
+            } catch (_: Throwable) { false }
+            if (existe) loadModelByFilename(arq)
+        }
+    }
+
     private fun documentErrorRes(reasonCode: String): Int = when (reasonCode) {
         "ENCRYPTED" -> com.druk.lmplayground.R.string.document_error_encrypted
         "NO_TEXT" -> com.druk.lmplayground.R.string.document_error_no_text
@@ -766,7 +798,16 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
     fun addMessage(message: Message, imageUri: Uri? = null) {
         // Persist the image so it survives the picker URI lifetime and is kept
         // with the saved conversation (path stored on the message row below).
-        val persistedImageFile = imageUri?.let { imageStore.persistImageFile(it) }
+        if (imageUri == null) {
+            // Roteador: consórcio, agenda/lembrete e "acordei" são respondidos na hora
+            // pelos motores exatos; o resto segue para a IA como sempre.
+            viewModelScope.launch {
+                val direta = try { RoteadorHorus.tratar(app, message.content) } catch (_: Throwable) { null }
+                if (direta != null) responderDireto(message, direta) else startTurn(message, null)
+            }
+            return
+        }
+        val persistedImageFile = imageUri.let { imageStore.persistImageFile(it) }
         startTurn(message, persistedImageFile)
     }
 
