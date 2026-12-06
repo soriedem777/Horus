@@ -54,6 +54,9 @@ object RoteadorHorus {
         val mem = withContext(Dispatchers.IO) { MemoriaHorus.tratar(c.applicationContext, t) }
         if (mem != null) return mem
 
+        val voz = try { VozHorus.tratar(c.applicationContext, t) } catch (e: Exception) { null }
+        if (voz != null) return voz
+
         val contato = try { ContatoComando.interpretar(t) } catch (e: Exception) { null }
         if (contato != null) return withContext(Dispatchers.IO) { ContatoAndroid.executar(c, contato) }
 

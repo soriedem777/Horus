@@ -5,6 +5,7 @@ import android.text.format.Formatter
 import androidx.annotation.MainThread
 import com.druk.lmplayground.consorcio.MemoriaHorus
 import com.druk.lmplayground.consorcio.RoteadorHorus
+import com.druk.lmplayground.consorcio.VozHorus
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
@@ -365,6 +366,7 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
                 notifications.tokensLine(totalTokens),
                 actionBody = readyBody,
             )
+            VozHorus.falar(app, readyBody)
 
             // If the user isn't looking at the app, play a short
             // chime so they know the answer is ready. Gated on the
@@ -543,6 +545,7 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
     /** Mostra e salva uma resposta pronta (sem passar pela IA). */
     private fun responderDireto(userMessage: Message, resposta: String) {
         val assistant = Message("Assistant", resposta)
+        VozHorus.falar(app, resposta)
         Snapshot.withMutableSnapshot {
             uiState.addMessage(userMessage.copy(imageUri = null, imagePath = null))
             uiState.addMessage(assistant)
@@ -559,6 +562,8 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
 
     // Ao abrir o app, carrega sozinho o último modelo usado (se o arquivo ainda existir).
     init {
+        // O que você falar no modo escuta ('Horus, ...') entra no chat como se fosse digitado.
+        VozHorus.destino = { texto -> viewModelScope.launch { if (_isGenerating.value != true) addMessage(Message("User", texto)) } }
         viewModelScope.launch {
             kotlinx.coroutines.delay(1200)
             if (runtime.model != null || _loadedModel.value != null || _currentSessionId.value != null) return@launch
