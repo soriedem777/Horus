@@ -51,6 +51,9 @@ object RoteadorHorus {
 
         if (BomDia.ehAcordei(t)) return withContext(Dispatchers.IO) { bomDia(c) }
 
+        val agEd = withContext(Dispatchers.IO) { try { AgendaEdicaoAndroid.tratar(c.applicationContext, t) } catch (e: Exception) { null } }
+        if (agEd != null) return agEd
+
         val mem = withContext(Dispatchers.IO) { MemoriaHorus.tratar(c.applicationContext, t) }
         if (mem != null) return mem
 

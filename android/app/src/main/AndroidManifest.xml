@@ -160,5 +160,10 @@
                 android:resource="@xml/horus_acessibilidade" />
         </service>
 
+            <activity
+            android:name="com.druk.lmplayground.consorcio.PedirAgendaActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
     </application>
 </manifest>
