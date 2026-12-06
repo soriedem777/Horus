@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="horus_acess_desc">Permite ao Horus ler o texto da tela quando você pedir e confirmar. Não toca, não digita e não lê apps de banco, senhas ou códigos.</string>
+</resources>

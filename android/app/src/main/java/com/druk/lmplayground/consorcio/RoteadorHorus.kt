@@ -54,6 +54,9 @@ object RoteadorHorus {
         val mem = withContext(Dispatchers.IO) { MemoriaHorus.tratar(c.applicationContext, t) }
         if (mem != null) return mem
 
+        val tela = try { ControleTela.tratar(c.applicationContext, t) } catch (e: Exception) { null }
+        if (tela != null) return tela
+
         val voz = try { VozHorus.tratar(c.applicationContext, t) } catch (e: Exception) { null }
         if (voz != null) return voz
 
