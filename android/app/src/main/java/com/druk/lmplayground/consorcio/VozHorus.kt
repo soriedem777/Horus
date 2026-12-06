@@ -37,6 +37,9 @@ object VozHorus {
     private var reconhecedor: SpeechRecognizer? = null
     private var ouvindo = false
     private var esperandoPedido = false
+    private var ultimoErro = "nenhum"
+    private var errosReais = 0
+    private var ultimaFrase = "nenhuma ainda"
     @Volatile private var jarvisAte = 0L
     private fun jarvisAtivo() = System.currentTimeMillis() < jarvisAte
     private fun renovarJarvis() { jarvisAte = System.currentTimeMillis() + 5 * 60_000L }
@@ -56,6 +59,7 @@ object VozHorus {
             AcaoVoz.CALAR -> { calar(); "Parei de falar." }
             AcaoVoz.ESCUTA_LIGAR -> ligarEscuta(ctx)
             AcaoVoz.ESCUTA_DESLIGAR -> { jarvisAte = 0L; desligarEscuta(); "Modo escuta desligado. O microfone está desligado." }
+            AcaoVoz.DIAGNOSTICO -> diagnosticoVoz(ctx)
             AcaoVoz.ACORDAR -> {
                 val erro = erroEscuta(ctx)
                 if (erro != null) erro
@@ -76,6 +80,20 @@ object VozHorus {
             AcaoVoz.VOZ_AGUDA -> ajustarVoz(ctx, +0.1f, 0)
             AcaoVoz.VOZ_TROCAR -> ajustarVoz(ctx, 0f, 1)
         }
+    }
+
+    private fun diagnosticoVoz(ctx: Context): String {
+        val perm = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        fun sn(b: Boolean) = if (b) "sim" else "não"
+        return "Diagnóstico da voz:\n" +
+            "• Permissão do microfone: ${sn(perm)}\n" +
+            "• Reconhecimento de voz no celular: ${sn(SpeechRecognizer.isRecognitionAvailable(ctx))}\n" +
+            "• Modo escuta ligado: ${sn(escutaLigada)} (ouvindo agora: ${sn(ouvindo)})\n" +
+            "• Modo Jarvis ativo: ${sn(jarvisAtivo())}\n" +
+            "• Respostas faladas ligadas: ${sn(vozLigada(ctx))}\n" +
+            "• Fala (TTS) pronta: ${sn(ttsPronto)}, vozes pt-BR: ${vozesPtBr().size}\n" +
+            "• Última frase ouvida: $ultimaFrase\n" +
+            "• Último erro do microfone: $ultimoErro (total $errosReais)"
     }
 
     // ---------------- voz grave (estilo Jarvis) ----------------
@@ -214,6 +232,10 @@ object VozHorus {
                 }
                 override fun onError(erro: Int) {
                     ouvindo = false
+                    if (erro != SpeechRecognizer.ERROR_NO_MATCH && erro != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                        ultimoErro = "erro $erro às " + java.text.SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(java.util.Date())
+                        errosReais++
+                    }
                     if (erro == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { escutaLigada = false; return }
                     principal.postDelayed({ pararReconhecedor(); retomarEscuta() }, 900)
                 }
@@ -228,7 +250,6 @@ object VozHorus {
             val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             }
             ouvindo = true
@@ -240,6 +261,7 @@ object VozHorus {
 
     private fun tratarFrase(frase: String) {
         if (frase.isBlank()) return
+        ultimaFrase = "\"" + frase.take(60) + "\""
         val dest = destino ?: return
         if (jarvisAtivo()) {
             renovarJarvis()

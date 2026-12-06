@@ -2,7 +2,7 @@ package com.druk.lmplayground.consorcio
 
 import java.text.Normalizer
 
-enum class AcaoVoz { FALAR_LIGAR, FALAR_DESLIGAR, CALAR, ESCUTA_LIGAR, ESCUTA_DESLIGAR, ACORDAR, DESCANSAR, VOZ_GRAVE, VOZ_AGUDA, VOZ_TROCAR }
+enum class AcaoVoz { FALAR_LIGAR, FALAR_DESLIGAR, CALAR, ESCUTA_LIGAR, ESCUTA_DESLIGAR, DIAGNOSTICO, ACORDAR, DESCANSAR, VOZ_GRAVE, VOZ_AGUDA, VOZ_TROCAR }
 
 /** Comandos de voz (respostas faladas e modo escuta). Puro, sem Android. */
 object VozComando {
@@ -15,15 +15,20 @@ object VozComando {
     private val ESCUTA_ON = Regex("""^(horus[ ,]*)?(ativa|ative|liga|ligue|inicia|inicie|comeca|comece|entra no|modo)( o| a)?( modo)? (escuta|escutar|me escutar|me ouvir|ouvir|chamado)( ativa| ligado| ligada)?$|^(horus[ ,]*)?(fica|fique) (me )?(escutando|ouvindo)$""")
     private val ESCUTA_OFF = Regex("""^(horus[ ,]*)?(desativa|desative|desliga|desligue|para|pare|encerra|encerre|sai do|sair do)( o| a| de)?( modo)? (escuta|escutar|me escutar|me ouvir|ouvir|chamado)( ativa)?$|^(horus[ ,]*)?(para|pare) de (escutar|ouvir)$""")
 
-    private val ACORDAR = Regex("""^((horus|jarvis)[ ,]*)?(esta|ta) (ai|me ouvindo|me escutando|ouvindo|escutando)( ai| horus| jarvis)?$|^((horus|jarvis)[ ,]*)?(acorda|acorde|desperta|desperte)( horus| jarvis)?$|^((horus|jarvis)[ ,]*)?(ativa|ative|liga|ligue|inicia|inicie|entra no|entrar no|modo)( o)?( modo)? jarvis$|^jarvis$""")
+    private val ACORDAR = Regex("""^(horus[ ,]*)?(((esta|ta|voce|vc|tu)( esta| ta)?( me)? (ai|ouvindo|escutando|ouve|escuta|acordado|presente)|me (ouve|escuta)|me ouvindo|me escutando)( ai| bem| horus| jarvis)?( agora)?|(acorda|acorde|desperta|desperte)( horus| jarvis)?|(ativa|ative|liga|ligue|inicia|inicie|entra no|entrar no|modo)( o)?( modo)? jarvis|jarvis)$""")
+    /** o reconhecimento de voz escreve "Orus", "Horos"... : tudo vira "horus" no começo da frase */
+    private val NOME = Regex("""^(h?o+r+[uo]+s|o rus|jarvis|jarves|jarvi|jarvez)\b""")
+    private val DIAG = Regex("""^(horus[ ,]*)?diagnostico( de| da| do)? (voz|escuta|microfone|jarvis)$""")
     private val DESCANSAR = Regex("""^((horus|jarvis)[ ,]*)?(pode )?(ir )?(descansar|descansa|descanse)( agora| horus| jarvis)?$|^((horus|jarvis)[ ,]*)?(desliga|desligue|desativa|desative|sai do|sair do|encerra|encerre)( o)?( modo)? jarvis$""")
     private val VOZ_GRAVE = Regex("""^(horus[ ,]*)?((deixa|deixe|coloca|ponha|faz|faca|muda|mude) )?(a |sua )?voz (mais )?(grave|grossa|de homem)( ainda)?$|^(horus[ ,]*)?(fala|fale|falar) (mais )?(grave|grosso)$""")
     private val VOZ_AGUDA = Regex("""^(horus[ ,]*)?((deixa|deixe|coloca|ponha|faz|faca|muda|mude) )?(a |sua )?voz (mais )?(aguda|fina)$|^(horus[ ,]*)?(fala|fale|falar) (mais )?(agudo|fino)$""")
     private val VOZ_TROCAR = Regex("""^(horus[ ,]*)?(troca|trocar|troque|muda|mudar|mude|testa|testar|teste)( a| de| para a)?( outra| proxima)? ?voz$|^(horus[ ,]*)?(outra|proxima) voz$""")
 
     fun interpretar(texto: String): AcaoVoz? {
-        val n = norm(texto.trim().trimEnd('.', '!', '?')).replace(Regex("\\s+"), " ").trim()
+        val n = NOME.replace(norm(texto.trim().trimEnd('.', '!', '?')).replace(Regex("\\s+"), " ").trim(), "horus")
         if (n.isEmpty()) return null
+        if (n == "horus") return AcaoVoz.ACORDAR
+        if (DIAG.matches(n)) return AcaoVoz.DIAGNOSTICO
         if (DESCANSAR.matches(n)) return AcaoVoz.DESCANSAR
         if (ACORDAR.matches(n)) return AcaoVoz.ACORDAR
         if (VOZ_GRAVE.matches(n)) return AcaoVoz.VOZ_GRAVE
