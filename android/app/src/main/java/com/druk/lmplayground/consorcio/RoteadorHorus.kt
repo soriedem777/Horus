@@ -57,6 +57,12 @@ object RoteadorHorus {
         val pessoas = withContext(Dispatchers.IO) { try { PessoasAndroid.tratar(c.applicationContext, t) } catch (e: Exception) { null } }
         if (pessoas != null) return pessoas
 
+        val rotina = withContext(Dispatchers.IO) { try { RotinasAndroid.tratar(c.applicationContext, t) } catch (e: Exception) { null } }
+        if (rotina != null) return rotina
+
+        val rascunho = withContext(Dispatchers.IO) { try { RascunhoHorus.tratar(c.applicationContext, t) } catch (e: Exception) { null } }
+        if (rascunho != null) return rascunho
+
         val mem = withContext(Dispatchers.IO) { MemoriaHorus.tratar(c.applicationContext, t) }
         if (mem != null) return mem
 
@@ -125,7 +131,7 @@ object RoteadorHorus {
     private fun nome(c: Context) =
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("nome_usuario", "Jefferson") ?: "Jefferson"
 
-    private fun bomDia(c: Context): String {
+    fun bomDia(c: Context): String {
         val hora = LocalDateTime.now().hour
         var antiga = false
         var prev = buscarPrevisao(c)

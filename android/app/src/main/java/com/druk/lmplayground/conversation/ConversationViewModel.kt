@@ -5,6 +5,7 @@ import android.text.format.Formatter
 import androidx.annotation.MainThread
 import com.druk.lmplayground.consorcio.AgentesHorus
 import com.druk.lmplayground.consorcio.MemoriaHorus
+import com.druk.lmplayground.consorcio.RascunhoHorus
 import com.druk.lmplayground.consorcio.RoteadorHorus
 import com.druk.lmplayground.consorcio.VozHorus
 import androidx.lifecycle.AndroidViewModel
@@ -367,6 +368,7 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
                 notifications.tokensLine(totalTokens),
                 actionBody = readyBody,
             )
+            RascunhoHorus.guardar(readyBody)
             VozHorus.falar(app, readyBody)
 
             // If the user isn't looking at the app, play a short

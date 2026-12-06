@@ -173,5 +173,18 @@
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+            <receiver
+            android:name="com.druk.lmplayground.consorcio.RotinaReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name="com.druk.lmplayground.consorcio.RotinaBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
     </application>
 </manifest>
