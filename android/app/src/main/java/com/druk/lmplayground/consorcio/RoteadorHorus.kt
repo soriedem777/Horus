@@ -57,6 +57,12 @@ object RoteadorHorus {
         val contato = try { ContatoComando.interpretar(t) } catch (e: Exception) { null }
         if (contato != null) return withContext(Dispatchers.IO) { ContatoAndroid.executar(c, contato) }
 
+        val relogio = try { AlarmeComando.interpretar(t) } catch (e: Exception) { null }
+        if (relogio != null) {
+            val r = withContext(Dispatchers.IO) { AlarmeAndroid.executar(c, relogio) }
+            if (r != null) return r
+        }
+
         val agora = LocalDateTime.now()
         var pend = pendente
         if (pend != null && System.currentTimeMillis() - pendenteDesde > VALIDADE_PENDENTE_MS) pend = null
