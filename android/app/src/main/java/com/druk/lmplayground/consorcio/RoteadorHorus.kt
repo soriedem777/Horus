@@ -92,6 +92,9 @@ object RoteadorHorus {
         val nota = withContext(Dispatchers.IO) { try { NotasHorus.tratar(c.applicationContext, t) } catch (e: Exception) { null } }
         if (nota != null) return nota
 
+        val bib = withContext(Dispatchers.IO) { try { BibliotecaHorus.tratar(c.applicationContext, t) } catch (e: Exception) { null } }
+        if (bib != null) return bib
+
         if (PALAVRAS_CONSORCIO.containsMatchIn(AgendaComando.normalizar(t))) {
             val p = try { ConsorcioComando.interpretar(t, ConsorcioGrupos.padrao) } catch (e: Exception) { null }
             if (p != null && (p.duvida != null || p.grupo != null || p.credito != null ||
