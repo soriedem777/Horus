@@ -8,6 +8,7 @@ sealed class AcaoEmail {
     object Ativar : AcaoEmail()
     object Desativar : AcaoEmail()
     object Limpar : AcaoEmail()
+    object Diagnostico : AcaoEmail()
 }
 
 /** "Tem e-mail novo?", "meus e-mails de hoje"... Puro, sem Android. */
@@ -18,6 +19,7 @@ object EmailComando {
     private val ATIVAR = Regex("""^(horus[ ,]*)?(ativa|ativar|ative|liga|ligar|ligue|habilita|habilitar|habilite|permite|permitir|quero)( a| o| meu| minha)? (leitura|monitoramento|aviso|avisos|ler)( de| dos| do| das)?( meus| os)? ?$MAIL$""")
     private val DESATIVAR = Regex("""^(horus[ ,]*)?(desliga|desligar|desligue|desativa|desativar|desative|para|pare|parar|cancela|cancelar)( a| o| meu| minha| de)? (leitura|monitoramento|aviso|avisos|ler)( de| dos| do| das)?( meus| os)? ?$MAIL$""")
     private val LIMPAR = Regex("""^(horus[ ,]*)?(limpa|limpe|limpar|apaga|apague|apagar|esquece|esqueca)( os| meus| todos os)? ?$MAIL( guardados| salvos)?$""")
+    private val DIAG = Regex("""^(horus[ ,]*)?(diagnostico|diagnosticar|testa|testar|teste|verifica|verificar|checa|checar)( a| o| da| de| do)?( leitura)?( de| dos| do)? ?$MAIL$""")
     private val LER = Regex("""^(horus[ ,]*)?(tem|tenho|teve|chegou|chegaram|ha|meus|minhas|ler|leia|le|ver|veja|mostra|mostre|lista|liste|quais|quantos|quem|novos|algum|alguma|resumo dos|resume os)\b.*\b$MAIL\b.*$""")
     private val DE = Regex("""\b(do|da|de)( o| a)? (.+?)( hoje)?$""")
 
@@ -28,6 +30,7 @@ object EmailComando {
         if (n.isEmpty()) return null
         if (!Regex("""\b$MAIL\b""").containsMatchIn(n)) return null
         if (Regex("""^(horus[ ,]*)?(manda|mande|mandar|envia|envie|enviar|escreve|escreva|escrever|responde|responda|redige|redija)\b""").containsMatchIn(n)) return null
+        if (DIAG.matches(n)) return AcaoEmail.Diagnostico
         if (ATIVAR.matches(n)) return AcaoEmail.Ativar
         if (DESATIVAR.matches(n)) return AcaoEmail.Desativar
         if (LIMPAR.matches(n)) return AcaoEmail.Limpar
