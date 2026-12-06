@@ -40,6 +40,7 @@ object PessoasAndroid {
         data class Novo(val nome: String, val num: String, override val desde: Long) : Pend()
         data class Add(val rawId: Long, val nome: String, val num: String, override val desde: Long) : Pend()
         data class Trocar(val dataId: Long, val nome: String, val antigo: String, val num: String, override val desde: Long) : Pend()
+        data class Escolha(val lista: List<Ct>, val trocar: Boolean, val num: String, override val desde: Long) : Pend()
     }
 
     private var pend: Pend? = null
@@ -63,7 +64,18 @@ object PessoasAndroid {
         if (p != null && System.currentTimeMillis() - p.desde > VALIDADE) { p = null; pend = null }
         if (p != null) {
             if (nao(n)) { pend = null; return "Ok, não mexi em nada." }
-            if (sim(n)) { pend = null; return try { executar(c, p) } catch (e: Exception) { "Não consegui salvar agora. Tente pelo app Contatos." } }
+            if (p is Pend.Escolha) {
+                val k = Regex("""^(?:o |a |numero )?(\d{1,2})$""").matchEntire(n)?.groupValues?.get(1)?.toInt()
+                if (k != null && k >= 1 && k <= p.lista.size) {
+                    pend = null
+                    return try {
+                        if (p.trocar) trocarCom(c, p.lista[k - 1], p.num) else adicionarCom(c, p.lista[k - 1], p.num)
+                    } catch (e: Exception) { "Não consegui fazer isso agora. Use o app Contatos." }
+                }
+            } else if (sim(n)) {
+                pend = null
+                return try { executar(c, p) } catch (e: Exception) { "Não consegui salvar agora. Tente pelo app Contatos." }
+            }
             pend = null // mudou de assunto
         }
         val acao = try { PessoasComando.interpretar(texto, LocalDate.now()) } catch (e: Exception) { null } ?: return null
@@ -136,31 +148,43 @@ object PessoasAndroid {
         return "Salvar este contato?\n• ${a.nome}\n• ${PessoasComando.formatarNumero(a.numero)}\n\nResponda sim ou não."
     }
 
-    private fun unico(c: Context, nome: String): Pair<Ct?, String?> {
+    private fun escolher(c: Context, nome: String, trocar: Boolean, num: String): Pair<Ct?, String?> {
         val l = achar(c, nome)
         if (l.isEmpty()) return null to "Não achei \"$nome\" nos seus contatos. Confira o nome."
-        if (l.size > 1) return null to "Achei mais de um contato:\n" + l.take(6).joinToString("\n") { "• ${it.nome}" } + "\n\nRepita o pedido com o nome completo."
-        return l[0] to null
+        if (l.size == 1) return l[0] to null
+        val primeira = AgendaEdicao.norm(nome).split(Regex("[^a-z0-9]+")).firstOrNull { it.isNotEmpty() } ?: ""
+        val ord = l.sortedWith(compareBy({ AgendaEdicao.norm(it.nome).split(Regex("[^a-z0-9]+")).firstOrNull() != primeira }, { it.nome })).take(8)
+        pend = Pend.Escolha(ord, trocar, num, System.currentTimeMillis())
+        return null to ("Achei mais de um contato. Responda só o número:\n" +
+            ord.withIndex().joinToString("\n") { (i, ct) -> "${i + 1}. ${ct.nome}" })
     }
 
     private fun adicionar(c: Context, a: AcaoPessoas.AddTelefone): String {
         precisaContatos(c)?.let { return it }
-        val (ct, erro) = unico(c, a.nome)
-        if (ct == null) return erro ?: "Não achei o contato."
+        val (ct, msg) = escolher(c, a.nome, false, a.numero)
+        if (ct == null) return msg ?: "Não achei o contato."
+        return adicionarCom(c, ct, a.numero)
+    }
+
+    private fun adicionarCom(c: Context, ct: Ct, num: String): String {
         val raw = rawDe(c, ct.id) ?: return "Esse contato não aceita novos números por aqui. Use o app Contatos."
-        pend = Pend.Add(raw, ct.nome, a.numero, System.currentTimeMillis())
-        return "Adicionar este número ao contato?\n• ${ct.nome}\n• ${PessoasComando.formatarNumero(a.numero)}\n\nResponda sim ou não."
+        pend = Pend.Add(raw, ct.nome, num, System.currentTimeMillis())
+        return "Adicionar este número ao contato?\n• ${ct.nome}\n• ${PessoasComando.formatarNumero(num)}\n\nResponda sim ou não."
     }
 
     private fun trocar(c: Context, a: AcaoPessoas.TrocarTelefone): String {
         precisaContatos(c)?.let { return it }
-        val (ct, erro) = unico(c, a.nome)
-        if (ct == null) return erro ?: "Não achei o contato."
+        val (ct, msg) = escolher(c, a.nome, true, a.numero)
+        if (ct == null) return msg ?: "Não achei o contato."
+        return trocarCom(c, ct, a.numero)
+    }
+
+    private fun trocarCom(c: Context, ct: Ct, num: String): String {
         val tels = telefones(c, ct.id)
-        if (tels.isEmpty()) return "${ct.nome} não tem número salvo. Diga: adiciona o telefone do ${ct.nome} ${PessoasComando.formatarNumero(a.numero)}."
+        if (tels.isEmpty()) return "${ct.nome} não tem número salvo. Diga: adiciona o telefone do ${ct.nome} ${PessoasComando.formatarNumero(num)}."
         if (tels.size > 1) return "${ct.nome} tem mais de um número:\n" + tels.joinToString("\n") { "• " + it.second } + "\n\nPor segurança, troque pelo app Contatos. Ou adicione um novo: adiciona o telefone do ${ct.nome} ..."
-        pend = Pend.Trocar(tels[0].first, ct.nome, tels[0].second, a.numero, System.currentTimeMillis())
-        return "Trocar o número?\n• ${ct.nome}\n• Antes: ${tels[0].second}\n• Depois: ${PessoasComando.formatarNumero(a.numero)}\n\nResponda sim ou não."
+        pend = Pend.Trocar(tels[0].first, ct.nome, tels[0].second, num, System.currentTimeMillis())
+        return "Trocar o número?\n• ${ct.nome}\n• Antes: ${tels[0].second}\n• Depois: ${PessoasComando.formatarNumero(num)}\n\nResponda sim ou não."
     }
 
     private fun executar(c: Context, p: Pend): String {
