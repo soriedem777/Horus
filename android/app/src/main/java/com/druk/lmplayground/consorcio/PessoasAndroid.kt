@@ -224,6 +224,7 @@ object PessoasAndroid {
                 )
                 return if (l > 0) "Número de ${p.nome} trocado ✅" else "Não consegui trocar. Use o app Contatos."
             }
+            is Pend.Escolha -> return "Responda o número do contato."
         }
         return "Pronto."
     }
