@@ -54,6 +54,9 @@ object RoteadorHorus {
         val agEd = withContext(Dispatchers.IO) { try { AgendaEdicaoAndroid.tratar(c.applicationContext, t) } catch (e: Exception) { null } }
         if (agEd != null) return agEd
 
+        val pessoas = withContext(Dispatchers.IO) { try { PessoasAndroid.tratar(c.applicationContext, t) } catch (e: Exception) { null } }
+        if (pessoas != null) return pessoas
+
         val mem = withContext(Dispatchers.IO) { MemoriaHorus.tratar(c.applicationContext, t) }
         if (mem != null) return mem
 
