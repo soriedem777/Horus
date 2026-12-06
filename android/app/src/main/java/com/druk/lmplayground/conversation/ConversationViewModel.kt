@@ -3,6 +3,7 @@ package com.druk.lmplayground.conversation
 import android.app.Application
 import android.text.format.Formatter
 import androidx.annotation.MainThread
+import com.druk.lmplayground.consorcio.MemoriaHorus
 import com.druk.lmplayground.consorcio.RoteadorHorus
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
@@ -881,7 +882,7 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
             sessionStore.persistMessage(sessionId, userMessage, persistedImageFile?.absolutePath)
 
             generation.runTurn(
-                content = buildWireContent(sessionId, message.content),
+                content = MemoriaHorus.comMemoria(app, buildWireContent(sessionId, message.content)),
                 enableThinking = enableThinking,
                 persistedImageFile = persistedImageFile,
                 modelFilename = _loadedModel.value?.filename,

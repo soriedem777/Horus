@@ -51,6 +51,9 @@ object RoteadorHorus {
 
         if (BomDia.ehAcordei(t)) return withContext(Dispatchers.IO) { bomDia(c) }
 
+        val mem = withContext(Dispatchers.IO) { MemoriaHorus.tratar(c.applicationContext, t) }
+        if (mem != null) return mem
+
         val agora = LocalDateTime.now()
         var pend = pendente
         if (pend != null && System.currentTimeMillis() - pendenteDesde > VALIDADE_PENDENTE_MS) pend = null
