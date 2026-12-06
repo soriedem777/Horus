@@ -33,8 +33,8 @@ object AgendaEdicao {
     private val LISTAR = Regex("""^(horus[ ,]*)?(o que (eu )?(tenho|tem|ha|vou fazer)|quais (sao )?(os )?(meus )?compromissos|(minha|a) agenda|meus compromissos|tenho (algum )?(compromisso|algo|reuniao)s?|como (esta|ta) (minha |a )?agenda|(mostra|mostre|ver|veja|lista|liste)( a| minha| meus| os)? ?(agenda|compromissos))(.*)$""")
     private val PROXIMO = Regex("""^(horus[ ,]*)?(qual (e )?(o )?(meu )?proximo (compromisso|evento|reuniao)|proximo compromisso|o que vem agora)$""")
     private val ALVO = """(compromisso|reuniao|evento|consulta|encontro|agendamento|visita)"""
-    private val APAGAR = Regex("""^(horus[ ,]*)?(apaga|apague|cancela|cancele|remove|remova|exclui|exclua|deleta|delete|desmarca|desmarque)( o| a| esse| essa| meu| minha)? $ALVO( de| com| do| da| dos| das| sobre)? ?(.*)$""")
-    private val REMARCAR = Regex("""^(horus[ ,]*)?(muda|mude|remarca|remarque|adia|adie|passa|passe|transfere|transfira|troca|troque|antecipa|antecipe|altera|altere)( o| a| esse| essa| meu| minha)? $ALVO( de| com| do| da| dos| das| sobre)? ?(.*?) (para|pra|pro) (.+)$""")
+    private val APAGAR = Regex("""^(horus[ ,]*)?(apagar|apaga|apague|cancelar|cancela|cancele|remover|remove|remova|excluir|exclui|exclua|deletar|deleta|delete|desmarcar|desmarca|desmarque)( o| a| esse| essa| meu| minha)? $ALVO( de| com| do| da| dos| das| sobre)? ?(.*)$""")
+    private val REMARCAR = Regex("""^(horus[ ,]*)?(mudar|muda|mude|remarcar|remarca|remarque|adiar|adia|adie|passar|passa|passe|transferir|transfere|transfira|trocar|troca|troque|antecipar|antecipa|antecipe|alterar|altera|altere)( o| a| esse| essa| meu| minha)? $ALVO( de| com| do| da| dos| das| sobre)? ?(.*?) (para|pra|pro) (.+)$""")
 
     fun interpretar(texto: String, hoje: LocalDate): AcaoAgendaEd? {
         val bruto = texto.trim().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
@@ -128,6 +128,14 @@ object AgendaEdicao {
 
     private val GENERICAS = setOf("compromisso", "reuniao", "evento", "consulta", "encontro", "agendamento", "visita", "de", "do", "da", "dos", "das", "com", "o", "a", "os", "as", "um", "uma", "sobre", "para", "pra")
     /** Palavras da busca (sem acento, sem palavras genéricas). */
-    fun palavrasBusca(busca: String): List<String> =
-        norm(busca).split(Regex("[^a-z0-9]+")).filter { it.length >= 2 && it !in GENERICAS }
+    fun palavrasBusca(busca: String): List<String> {
+        var t = norm(busca)
+        t = t.replace(Regex("""\b(depois de amanha|amanha|hoje|segunda|terca|quarta|quinta|sexta|sabado|domingo)(-feira)?\b"""), " ")
+        t = t.replace(Regex("""\b\d{1,2}/\d{1,2}(/\d{2,4})?\b"""), " ")
+        t = t.replace(Regex("""\bdia \d{1,2}\b"""), " ")
+        t = t.replace(Regex("""\b\d{1,2}\s*(h|:|horas?)\s*\d{0,2}\b"""), " ")
+        t = t.replace(Regex("""\b(as|a)\s+\d{1,2}\b"""), " ")
+        t = t.replace(Regex("""\b(da|de) (manha|tarde|noite)\b"""), " ")
+        return t.split(Regex("[^a-z0-9]+")).filter { it.length >= 2 && it !in GENERICAS }
+    }
 }

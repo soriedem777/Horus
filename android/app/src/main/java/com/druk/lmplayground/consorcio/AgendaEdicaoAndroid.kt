@@ -54,7 +54,8 @@ object AgendaEdicaoAndroid {
         val ini = dt(e.ini)
         val quando = if (e.diaTodo) AgendaEdicao.fmt(LocalDateTime.ofInstant(Instant.ofEpochMilli(e.ini), java.time.ZoneOffset.UTC).toLocalDate()) + " (dia todo)"
         else AgendaEdicao.fmt(ini.toLocalDate()) + " %02d:%02d".format(ini.hour, ini.minute)
-        return "$quando – ${e.titulo}"
+        val tit = if (e.titulo.length > 70) e.titulo.take(67) + "..." else e.titulo
+        return "$quando – $tit"
     }
 
     private fun buscar(c: Context, de: Long, ate: Long): List<Ev> {
