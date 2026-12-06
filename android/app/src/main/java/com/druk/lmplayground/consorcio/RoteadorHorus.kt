@@ -63,6 +63,9 @@ object RoteadorHorus {
         val rascunho = withContext(Dispatchers.IO) { try { RascunhoHorus.tratar(c.applicationContext, t) } catch (e: Exception) { null } }
         if (rascunho != null) return rascunho
 
+        val email = withContext(Dispatchers.IO) { try { EmailAndroid.tratar(c.applicationContext, t) } catch (e: Exception) { null } }
+        if (email != null) return email
+
         val mem = withContext(Dispatchers.IO) { MemoriaHorus.tratar(c.applicationContext, t) }
         if (mem != null) return mem
 
