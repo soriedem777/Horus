@@ -37,6 +37,9 @@ object VozHorus {
     private var reconhecedor: SpeechRecognizer? = null
     private var ouvindo = false
     private var esperandoPedido = false
+    @Volatile private var jarvisAte = 0L
+    private fun jarvisAtivo() = System.currentTimeMillis() < jarvisAte
+    private fun renovarJarvis() { jarvisAte = System.currentTimeMillis() + 5 * 60_000L }
     private var telasAbertas = 0
     private var callbacks: Application.ActivityLifecycleCallbacks? = null
 
@@ -52,8 +55,63 @@ object VozHorus {
             AcaoVoz.FALAR_DESLIGAR -> { prefs(ctx).edit().putBoolean("falar", false).apply(); calar(); "Certo. Voltei a responder só por texto." }
             AcaoVoz.CALAR -> { calar(); "Parei de falar." }
             AcaoVoz.ESCUTA_LIGAR -> ligarEscuta(ctx)
-            AcaoVoz.ESCUTA_DESLIGAR -> { desligarEscuta(); "Modo escuta desligado. O microfone está desligado." }
+            AcaoVoz.ESCUTA_DESLIGAR -> { jarvisAte = 0L; desligarEscuta(); "Modo escuta desligado. O microfone está desligado." }
+            AcaoVoz.ACORDAR -> {
+                val erro = erroEscuta(ctx)
+                if (erro != null) erro
+                else {
+                    if (!escutaLigada) ligarEscuta(ctx)
+                    iniciarTts(ctx)
+                    renovarJarvis()
+                    "Sim, senhor! Em que posso ajudar?"
+                }
+            }
+            AcaoVoz.DESCANSAR -> {
+                jarvisAte = 0L
+                val m = "Às ordens, senhor. Quando precisar, é só chamar: Horus."
+                if (!vozLigada(ctx)) falarAgora(m)
+                m
+            }
+            AcaoVoz.VOZ_GRAVE -> ajustarVoz(ctx, -0.1f, 0)
+            AcaoVoz.VOZ_AGUDA -> ajustarVoz(ctx, +0.1f, 0)
+            AcaoVoz.VOZ_TROCAR -> ajustarVoz(ctx, 0f, 1)
         }
+    }
+
+    // ---------------- voz grave (estilo Jarvis) ----------------
+    private fun vozesPtBr(): List<android.speech.tts.Voice> {
+        val l = try { tts?.voices?.toList() } catch (e: Exception) { null } ?: return emptyList()
+        return l.filter { it.locale.language == "pt" && it.locale.country.equals("BR", true) }
+            .sortedWith(compareBy<android.speech.tts.Voice>({ v -> if (v.name.contains("female", true) || v.name.contains("afs")) 1 else 0 },
+                { v -> if (v.isNetworkConnectionRequired) 1 else 0 }, { v -> v.name }))
+    }
+
+    private fun aplicarVoz(ctx: Context) {
+        val t = tts ?: return
+        val p = prefs(ctx)
+        try {
+            t.setPitch(p.getFloat("tom", 0.85f))
+            t.setSpeechRate(p.getFloat("ritmo", 0.95f))
+            val v = vozesPtBr()
+            if (v.isNotEmpty()) t.voice = v[p.getInt("voz_idx", 0).coerceIn(0, v.size - 1)]
+        } catch (e: Exception) { }
+    }
+
+    private fun ajustarVoz(ctx: Context, dTom: Float, trocar: Int): String {
+        iniciarTts(ctx)
+        val p = prefs(ctx)
+        val e = p.edit()
+        val tom = (p.getFloat("tom", 0.85f) + dTom).coerceIn(0.5f, 1.5f)
+        if (dTom != 0f) e.putFloat("tom", tom)
+        val v = vozesPtBr()
+        var idx = p.getInt("voz_idx", 0)
+        if (trocar != 0 && v.isNotEmpty()) idx = (idx + 1) % v.size
+        e.putInt("voz_idx", idx).apply()
+        aplicarVoz(ctx)
+        val exemplo = "Sim, senhor! Em que posso ajudar?"
+        if (!vozLigada(ctx) && !jarvisAtivo()) principal.postDelayed({ if (ttsPronto) { aplicarVoz(ctx); tts?.speak(exemplo, TextToSpeech.QUEUE_FLUSH, null, "horus") } }, 500)
+        val nome = if (v.isNotEmpty()) "voz ${idx.coerceIn(0, v.size - 1) + 1} de ${v.size}" else "voz padrão do celular"
+        return "Ajustei: $nome, tom ${"%.2f".format(tom)}. Assim: $exemplo\nPara mudar: \"voz mais grave\", \"voz mais aguda\" ou \"outra voz\"."
     }
 
     // ---------------- falar ----------------
@@ -64,6 +122,7 @@ object VozHorus {
             if (status == TextToSpeech.SUCCESS) {
                 val r = tts?.setLanguage(Locale("pt", "BR"))
                 ttsPronto = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
+                aplicarVoz(ctx)
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(id: String?) { falando = true }
                     override fun onDone(id: String?) { falando = false; principal.post { retomarEscuta() } }
@@ -74,7 +133,10 @@ object VozHorus {
     }
 
     fun falar(c: Context, texto: String?) {
-        if (texto.isNullOrBlank() || !vozLigada(c)) return
+        if (texto.isNullOrBlank()) return
+        val jarvis = jarvisAtivo()
+        if (!vozLigada(c) && !jarvis) return
+        if (jarvis) renovarJarvis()
         val ctx = c.applicationContext
         iniciarTts(ctx)
         val limpo = VozComando.limparParaFala(texto).take(1500)
@@ -92,11 +154,16 @@ object VozHorus {
     fun calar() { principal.post { tts?.stop(); falando = false } }
 
     // ---------------- escuta (só com o app aberto) ----------------
-    private fun ligarEscuta(ctx: Context): String {
+    private fun erroEscuta(ctx: Context): String? {
         if (!SpeechRecognizer.isRecognitionAvailable(ctx))
             return "Este celular não tem reconhecimento de voz disponível."
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
-            return "Preciso da permissão do microfone. Toque uma vez no ícone de microfone do chat, permita, e depois repita \"modo escuta\"."
+            return "Preciso da permissão do microfone. Toque uma vez no ícone de microfone do chat, permita, e depois repita o pedido."
+        return null
+    }
+
+    private fun ligarEscuta(ctx: Context): String {
+        erroEscuta(ctx)?.let { return it }
         app = ctx.applicationContext as Application
         escutaLigada = true
         iniciarTts(ctx)
@@ -174,6 +241,12 @@ object VozHorus {
     private fun tratarFrase(frase: String) {
         if (frase.isBlank()) return
         val dest = destino ?: return
+        if (jarvisAtivo()) {
+            renovarJarvis()
+            val r = VozComando.chamado(frase) ?: frase
+            if (r.isBlank()) falarAgora("Sim, senhor?") else principal.post { dest(r) }
+            return
+        }
         if (esperandoPedido) {
             esperandoPedido = false
             val limpo = VozComando.chamado(frase) ?: frase
@@ -193,6 +266,7 @@ object VozHorus {
     private fun falarAgora(t: String) {
         val a = app ?: return
         iniciarTts(a)
+        principal.post { pararReconhecedor() }
         principal.postDelayed({ if (ttsPronto) tts?.speak(t, TextToSpeech.QUEUE_FLUSH, null, "horus") }, 300)
     }
 }
