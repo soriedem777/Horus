@@ -9,101 +9,171 @@ import java.io.DataInputStream
 import java.io.EOFException
 import java.io.InputStream
 
-/** Um arquivo de modelo de imagem encontrado na pasta de modelos. */
+/** Que papel um arquivo da pasta de modelos tem na geração de imagem. */
+enum class TipoArquivoImagem(val rotulo: String) {
+    /** Modelo completo (difusão + texto + VAE num arquivo só): SD 1.5, SD 2, SDXL... */
+    COMPLETO("Modelo completo"),
+    /** Só a parte de difusão (Flux, SD3, unet GGUF): precisa de codificador de texto e VAE. */
+    DIFUSAO("Só difusão"),
+    VAE("VAE"),
+    LORA("LoRA"),
+    CODIFICADOR("Codificador de texto"),
+    AMPLIADOR("Ampliador"),
+}
+
+/** Um arquivo de imagem encontrado na pasta de modelos. */
 data class ModeloImagem(
     val nome: String,
     val tamanhoBytes: Long,
     val uri: Uri,
+    val tipo: TipoArquivoImagem = TipoArquivoImagem.COMPLETO,
 ) {
+    private val baixo get() = nome.lowercase()
+
     /** Modelos "turbo"/"lightning"/"lcm" geram bem com poucos passos e CFG baixo. */
     val rapido: Boolean
-        get() = nome.lowercase().let { n ->
-            listOf("turbo", "lightning", "lcm", "hyper", "schnell", "flash").any { it in n }
+        get() = listOf("turbo", "lightning", "lcm", "hyper", "schnell", "flash").any { it in baixo }
+
+    /** Para que serve este codificador (chave de opção do stable-diffusion.cpp). */
+    val chaveCodificador: String
+        get() = when {
+            "clip_g" in baixo || "clip-g" in baixo || "clipg" in baixo -> "clip_g_path"
+            "clip_l" in baixo || "clip-l" in baixo || "clipl" in baixo -> "clip_l_path"
+            "t5" in baixo -> "t5xxl_path"
+            else -> "llm_path"
         }
+
+    /** Família provável, para escolher o tamanho padrão. */
+    val ehGrande: Boolean
+        get() = listOf("xl", "flux", "sd3", "sd_3", "chroma", "qwen", "z_image", "zimage").any { it in baixo }
+}
+
+/** Tudo o que serve para gerar imagem, separado por tipo. */
+data class ArquivosImagem(val todos: List<ModeloImagem>) {
+    val modelos get() = todos.filter { it.tipo == TipoArquivoImagem.COMPLETO || it.tipo == TipoArquivoImagem.DIFUSAO }
+    val vaes get() = todos.filter { it.tipo == TipoArquivoImagem.VAE }
+    val loras get() = todos.filter { it.tipo == TipoArquivoImagem.LORA }
+    val codificadores get() = todos.filter { it.tipo == TipoArquivoImagem.CODIFICADOR }
+    val ampliadores get() = todos.filter { it.tipo == TipoArquivoImagem.AMPLIADOR }
+    val bytesTotal get() = todos.sumOf { it.tamanhoBytes }
 }
 
 /**
- * Procura modelos de imagem na mesma pasta dos modelos de conversa.
+ * Procura arquivos de imagem na mesma pasta dos modelos de conversa.
  *
- * - `.safetensors` e `.ckpt`: sempre tratados como imagem (o Hórus só usa
- *   `.gguf` para conversa).
- * - `.gguf`: lê o cabeçalho. Modelos de conversa sempre têm
- *   `general.architecture` com uma arquitetura de texto; os de imagem não têm
- *   essa chave (convertidos pelo stable-diffusion.cpp) ou usam uma
- *   arquitetura de imagem (sd1, sdxl, flux...).
+ * - `.safetensors`, `.ckpt`, `.pth`, `.bin`: o nome decide (vae, lora,
+ *   esrgan/upscale, clip/t5...). Sem pista no nome = modelo completo.
+ * - `.gguf`: lê o cabeçalho. Modelos de conversa têm `general.architecture`
+ *   de texto e ficam de fora. Sem arquitetura = convertido pelo
+ *   stable-diffusion.cpp (completo). Arquitetura de imagem (flux, sdxl...) =
+ *   só a parte de difusão (padrão do ComfyUI-GGUF).
  */
 object ModelosImagem {
 
-    private const val PREFS = "modelos_imagem"
+    private const val PREFS = "modelos_imagem_v2"
+    private const val GGUF_NAO_IMAGEM = "-"
+    private const val GGUF_SEM_ARQ = "*"
 
     private val ARQUITETURAS_IMAGEM = setOf(
         "sd1", "sd2", "sdxl", "sd3", "flux", "flux2", "chroma", "aura", "auraflow",
         "hidream", "lumina2", "cosmos", "ltxv", "hyvid", "wan", "qwen_image",
         "stable-diffusion", "stable_diffusion", "z_image", "zimage",
     )
+    private val ARQUITETURAS_CODIFICADOR = setOf("t5", "t5encoder", "clip", "clip_l", "clip_g", "umt5")
 
-    fun listar(context: Context): List<ModeloImagem> {
+    private val EXT_PESOS = listOf(".safetensors", ".ckpt", ".pth", ".pt", ".bin")
+
+    fun listar(context: Context): ArquivosImagem {
         val prefs = StoragePreferences(context)
-        val tree = prefs.modelStorageUri ?: return emptyList()
-        val pasta = StorageDocuments.fromStorageUri(context, tree) ?: return emptyList()
+        val tree = prefs.modelStorageUri ?: return ArquivosImagem(emptyList())
+        val pasta = StorageDocuments.fromStorageUri(context, tree) ?: return ArquivosImagem(emptyList())
         val cache = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val achados = mutableListOf<ModeloImagem>()
         for (f in pasta.listFiles()) {
             val nome = f.name ?: continue
             val baixo = nome.lowercase()
             val tamanho = f.length()
-            if (tamanho < 10L * 1024 * 1024) continue // pequeno demais para um modelo
-            val ehImagem = when {
-                baixo.endsWith(".safetensors") || baixo.endsWith(".ckpt") -> true
-                baixo.endsWith(".gguf") -> {
-                    if (baixo.contains("mmproj")) false else {
-                        val chave = "$nome|$tamanho"
-                        if (cache.contains(chave)) {
-                            cache.getBoolean(chave, false)
-                        } else {
-                            val r = try {
-                                context.contentResolver.openInputStream(f.uri)?.use { ggufEhImagem(it) } ?: false
-                            } catch (_: Throwable) {
-                                false
-                            }
-                            cache.edit().putBoolean(chave, r).apply()
-                            r
-                        }
+            if (tamanho < 1L * 1024 * 1024) continue
+            val tipo: TipoArquivoImagem? = when {
+                EXT_PESOS.any { baixo.endsWith(it) } -> tipoPeloNome(baixo, tamanho)
+                baixo.endsWith(".gguf") && !baixo.contains("mmproj") -> {
+                    val chave = "$nome|$tamanho"
+                    val arq = cache.getString(chave, null) ?: run {
+                        val r = try {
+                            context.contentResolver.openInputStream(f.uri)?.use { arquiteturaGguf(it) }
+                        } catch (_: Throwable) {
+                            null
+                        } ?: GGUF_NAO_IMAGEM
+                        cache.edit().putString(chave, r).apply()
+                        r
+                    }
+                    when {
+                        arq == GGUF_NAO_IMAGEM -> null
+                        arq in ARQUITETURAS_CODIFICADOR -> TipoArquivoImagem.CODIFICADOR
+                        arq == GGUF_SEM_ARQ -> pistaDoNome(baixo) ?: TipoArquivoImagem.COMPLETO
+                        arq in ARQUITETURAS_IMAGEM -> pistaDoNome(baixo)?.takeIf { it != TipoArquivoImagem.COMPLETO }
+                            ?: TipoArquivoImagem.DIFUSAO
+                        else -> null
                     }
                 }
-                else -> false
+                else -> null
             }
-            if (ehImagem) achados += ModeloImagem(nome, tamanho, f.uri)
+            if (tipo != null) achados += ModeloImagem(nome, tamanho, f.uri, tipo)
         }
-        return achados.sortedBy { it.nome.lowercase() }
+        return ArquivosImagem(achados.sortedBy { it.nome.lowercase() })
     }
 
-    /** Lê só o começo do GGUF até achar (ou não) `general.architecture`. */
+    private fun pistaDoNome(n: String): TipoArquivoImagem? = when {
+        "esrgan" in n || "upscal" in n || "ampliad" in n || Regex("""(^|[^0-9])[24]x[_\-.]|x[24]plus""").containsMatchIn(n) ->
+            TipoArquivoImagem.AMPLIADOR
+        "lora" in n -> TipoArquivoImagem.LORA
+        "vae" in n || n.startsWith("ae.") || "taesd" in n -> TipoArquivoImagem.VAE
+        "clip_l" in n || "clip_g" in n || "clip-l" in n || "clip-g" in n || "t5xxl" in n || "umt5" in n ||
+            "text_encoder" in n || "t5-v1" in n || "t5_v1" in n -> TipoArquivoImagem.CODIFICADOR
+        "unet" in n || "flux" in n || "sd3" in n || "sd3.5" in n || "chroma" in n || "diffusion_model" in n ->
+            TipoArquivoImagem.DIFUSAO
+        else -> null
+    }
+
+    private fun tipoPeloNome(n: String, tamanho: Long): TipoArquivoImagem {
+        pistaDoNome(n)?.let { return it }
+        // Arquivos pequenos sem pista no nome quase sempre são LoRA.
+        return if (tamanho < 400L * 1024 * 1024) TipoArquivoImagem.LORA else TipoArquivoImagem.COMPLETO
+    }
+
+    /** Para os testes: true se o GGUF serve para gerar imagem. */
     internal fun ggufEhImagem(entrada: InputStream): Boolean {
+        val a = arquiteturaGguf(entrada)
+        return a == GGUF_SEM_ARQ || a in ARQUITETURAS_IMAGEM
+    }
+
+    /**
+     * Lê só o começo do GGUF. Retorna a arquitetura, "*" se não tiver
+     * nenhuma, ou "-" se não for GGUF / passar do limite de leitura.
+     */
+    private fun arquiteturaGguf(entrada: InputStream): String {
         val dados = DataInputStream(BufferedInputStream(entrada, 64 * 1024))
         val leitor = LeitorLE(dados, limite = 32L * 1024 * 1024)
         return try {
             val magic = leitor.bytes(4)
-            if (String(magic, Charsets.US_ASCII) != "GGUF") return false
+            if (String(magic, Charsets.US_ASCII) != "GGUF") return GGUF_NAO_IMAGEM
             val versao = leitor.u32()
-            if (versao < 2) return false
+            if (versao < 2) return GGUF_NAO_IMAGEM
             leitor.u64() // número de tensores
             val nKv = leitor.u64()
             for (i in 0 until nKv) {
                 val chave = leitor.texto()
                 val tipo = leitor.u32().toInt()
                 if (chave == "general.architecture" && tipo == TIPO_STRING) {
-                    val arq = leitor.texto().lowercase()
-                    return arq in ARQUITETURAS_IMAGEM
+                    return leitor.texto().lowercase()
                 }
                 leitor.pular(tipo)
             }
-            // Nenhuma arquitetura declarada: arquivo convertido pelo stable-diffusion.cpp.
-            true
+            GGUF_SEM_ARQ
         } catch (_: LimiteExcedido) {
-            false
+            GGUF_NAO_IMAGEM
         } catch (_: EOFException) {
-            false
+            GGUF_NAO_IMAGEM
         }
     }
 
@@ -117,7 +187,7 @@ object ModelosImagem {
 
         private fun conta(n: Long) {
             lidos += n
-            if (lidos > limite) throw LimiteExcedido()
+            if (lidos > limite || n < 0) throw LimiteExcedido()
         }
 
         fun bytes(n: Int): ByteArray {
@@ -189,5 +259,13 @@ object ModelosImagem {
                 }
             }
         }
+    }
+
+    /** Apaga um arquivo da pasta de modelos. */
+    fun apagar(context: Context, m: ModeloImagem): Boolean = try {
+        androidx.documentfile.provider.DocumentFile.fromSingleUri(context, m.uri)?.delete() == true ||
+            android.provider.DocumentsContract.deleteDocument(context.contentResolver, m.uri)
+    } catch (_: Throwable) {
+        false
     }
 }

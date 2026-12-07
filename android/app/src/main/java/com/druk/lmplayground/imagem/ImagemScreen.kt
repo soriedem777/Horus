@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -32,8 +34,14 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.OpenInFull
+import androidx.compose.material.icons.outlined.Replay
+import androidx.compose.material.icons.outlined.Shuffle
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -42,11 +50,14 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -80,6 +91,7 @@ private val CorCartao = Color(0xFF0B1B3F)
 private val TextoClaro = Color(0xFFE6F6FF)
 private val TextoApagado = Color(0xFF8AA4C8)
 private val Vermelho = Color(0xFFFF6B6B)
+private val Amarelo = Color(0xFFFFC857)
 
 @Composable
 fun ImagemScreen(
@@ -87,10 +99,21 @@ fun ImagemScreen(
     motorDisponivel: Boolean,
     onVoltar: () -> Unit,
     onCompartilhar: (File) -> Unit,
+    onEscolherFoto: () -> Unit,
     onAviso: (String) -> Unit,
 ) {
     LaunchedEffect(vm.aviso) {
         vm.aviso?.let { onAviso(it); vm.aviso = null }
+    }
+
+    vm.avisoMemoria?.let { texto ->
+        AlertDialog(
+            onDismissRequest = { vm.cancelarAvisoMemoria() },
+            title = { Text("Pode faltar memória") },
+            text = { Text(texto) },
+            confirmButton = { TextButton(onClick = { vm.confirmarMemoria() }) { Text("Gerar mesmo assim") } },
+            dismissButton = { TextButton(onClick = { vm.cancelarAvisoMemoria() }) { Text("Voltar") } },
+        )
     }
 
     Box(
@@ -118,6 +141,7 @@ fun ImagemScreen(
                 }
                 SeletorModelo(vm)
                 CampoPedido(vm)
+                FotoPartida(vm, onEscolherFoto)
                 Ajustes(vm)
                 BotaoGerar(vm, motorDisponivel)
                 vm.erro?.let { Aviso(it, cor = Vermelho) }
@@ -165,6 +189,11 @@ private fun Rotulo(texto: String) {
 }
 
 @Composable
+private fun Explicacao(texto: String) {
+    Text(texto, color = TextoApagado, fontSize = 12.sp)
+}
+
+@Composable
 private fun Aviso(texto: String, cor: Color = Ciano) {
     Box(
         Modifier
@@ -176,15 +205,45 @@ private fun Aviso(texto: String, cor: Color = Ciano) {
     ) { Text(texto, color = TextoClaro, fontSize = 14.sp) }
 }
 
-private fun tamanhoLegivel(bytes: Long): String {
+internal fun tamanhoLegivel(bytes: Long): String {
     val gb = bytes / (1024.0 * 1024 * 1024)
     return if (gb >= 1) String.format(Locale("pt", "BR"), "%.1f GB", gb)
     else String.format(Locale("pt", "BR"), "%.0f MB", bytes / (1024.0 * 1024))
 }
 
 @Composable
-private fun SeletorModelo(vm: ImagemViewModel) {
+private fun Escolha(
+    titulo: String,
+    atual: String,
+    opcoes: List<Pair<String, () -> Unit>>,
+    habilitado: Boolean,
+) {
     var aberto by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Explicacao(titulo)
+        Box {
+            OutlinedButton(
+                onClick = { aberto = true },
+                enabled = habilitado,
+                modifier = Modifier.fillMaxWidth(),
+                border = BorderStroke(1.dp, CianoFraco)
+            ) {
+                Text(atual, color = TextoClaro, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            DropdownMenu(expanded = aberto, onDismissRequest = { aberto = false }) {
+                opcoes.forEach { (rotulo, acao) ->
+                    DropdownMenuItem(text = { Text(rotulo) }, onClick = { acao(); aberto = false })
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SeletorModelo(vm: ImagemViewModel) {
+    var partesAbertas by remember { mutableStateOf(false) }
+    val arqs = vm.arquivos
     Cartao {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -194,7 +253,7 @@ private fun SeletorModelo(vm: ImagemViewModel) {
                     Icon(Icons.Filled.Refresh, contentDescription = "Procurar de novo", tint = TextoApagado)
                 }
             }
-            if (vm.modelos.isEmpty()) {
+            if (arqs.modelos.isEmpty()) {
                 Text(
                     if (vm.procurando) "Procurando na pasta de modelos…"
                     else "Nenhum modelo de imagem na pasta de modelos.\n\n" +
@@ -203,26 +262,74 @@ private fun SeletorModelo(vm: ImagemViewModel) {
                         "mesma pasta dos modelos de conversa. Depois toque em ↻.",
                     color = TextoApagado, fontSize = 14.sp
                 )
-            } else {
-                Box {
-                    OutlinedButton(
-                        onClick = { aberto = true },
-                        enabled = !vm.ocupado,
-                        modifier = Modifier.fillMaxWidth(),
-                        border = BorderStroke(1.dp, CianoFraco)
-                    ) {
-                        val m = vm.modeloEscolhido
-                        Text(
-                            if (m == null) "Escolher modelo" else "${m.nome}  ·  ${tamanhoLegivel(m.tamanhoBytes)}",
-                            color = TextoClaro, maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    DropdownMenu(expanded = aberto, onDismissRequest = { aberto = false }) {
-                        vm.modelos.forEach { m ->
-                            DropdownMenuItem(
-                                text = { Text("${m.nome}  ·  ${tamanhoLegivel(m.tamanhoBytes)}") },
-                                onClick = { vm.escolherModelo(m); aberto = false }
+                return@Column
+            }
+            val m = vm.modeloEscolhido
+            Escolha(
+                titulo = "Modelo",
+                atual = if (m == null) "Escolher modelo" else "${m.nome}  ·  ${tamanhoLegivel(m.tamanhoBytes)}",
+                opcoes = arqs.modelos.map { o ->
+                    val tipo = if (o.tipo == TipoArquivoImagem.DIFUSAO) " (só difusão)" else ""
+                    "${o.nome}$tipo  ·  ${tamanhoLegivel(o.tamanhoBytes)}" to { vm.escolherModelo(o) }
+                },
+                habilitado = !vm.ocupado
+            )
+            if (m?.tipo == TipoArquivoImagem.DIFUSAO) {
+                Explicacao("Este arquivo tem só a parte de difusão: precisa de codificador de texto e VAE (em \"Partes do modelo\").")
+            }
+
+            val temPartes = arqs.vaes.isNotEmpty() || arqs.codificadores.isNotEmpty() || arqs.loras.isNotEmpty()
+            if (temPartes) {
+                TextButton(onClick = { partesAbertas = !partesAbertas }) {
+                    Text(
+                        if (partesAbertas) "Esconder partes do modelo"
+                        else "Partes do modelo (VAE, codificadores, LoRA)",
+                        color = Ciano
+                    )
+                }
+            }
+            if (partesAbertas && temPartes) {
+                if (arqs.vaes.isNotEmpty()) {
+                    Escolha(
+                        titulo = "VAE (cores e detalhes finais)",
+                        atual = vm.vaeEscolhido?.nome ?: "O do próprio modelo",
+                        opcoes = listOf<Pair<String, () -> Unit>>("O do próprio modelo" to { vm.vaeEscolhido = null }) +
+                            arqs.vaes.map { v -> v.nome to { vm.vaeEscolhido = v } },
+                        habilitado = !vm.ocupado
+                    )
+                }
+                if (arqs.codificadores.isNotEmpty()) {
+                    Explicacao("Codificadores de texto (para Flux, SD3 e outros em partes)")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        arqs.codificadores.forEach { c ->
+                            FilterChip(
+                                selected = vm.codificadoresEscolhidos.any { it.nome == c.nome },
+                                onClick = { if (!vm.ocupado) vm.alternarCodificador(c) },
+                                label = { Text(c.nome, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                             )
+                        }
+                    }
+                }
+                if (arqs.loras.isNotEmpty()) {
+                    Explicacao("LoRA (estilos e personagens). Toque para ligar e ajuste o peso.")
+                    arqs.loras.forEach { l ->
+                        val peso = vm.lorasEscolhidas[l.nome]
+                        Column {
+                            FilterChip(
+                                selected = peso != null,
+                                onClick = { if (!vm.ocupado) vm.alternarLora(l) },
+                                label = { Text(l.nome, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            )
+                            if (peso != null) {
+                                Text("Peso: ${String.format(Locale.US, "%.2f", peso)}", color = TextoClaro, fontSize = 12.sp)
+                                Slider(
+                                    value = peso,
+                                    onValueChange = { vm.lorasEscolhidas[l.nome] = (it * 20).roundToInt() / 20f },
+                                    valueRange = 0f..1.5f,
+                                    enabled = !vm.ocupado,
+                                    colors = SliderDefaults.colors(thumbColor = Ciano, activeTrackColor = Ciano)
+                                )
+                            }
                         }
                     }
                 }
@@ -235,6 +342,7 @@ private fun SeletorModelo(vm: ImagemViewModel) {
 private fun campoCores() = OutlinedTextFieldDefaults.colors(
     focusedTextColor = TextoClaro,
     unfocusedTextColor = TextoClaro,
+    disabledTextColor = TextoApagado,
     focusedBorderColor = Ciano,
     unfocusedBorderColor = CianoFraco,
     cursorColor = Ciano,
@@ -273,27 +381,93 @@ private fun CampoPedido(vm: ImagemViewModel) {
             if (vm.melhorando) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Ciano, trackColor = CianoFraco)
             }
-            Text(
+            Explicacao(
                 "Escreva em português: \"Melhorar pedido\" usa o modelo de conversa para traduzir " +
-                    "e detalhar em inglês, que é o que os modelos de imagem entendem melhor.",
-                color = TextoApagado, fontSize = 12.sp
+                    "e detalhar em inglês, que é o que os modelos de imagem entendem melhor. " +
+                    "Também dá para pedir na conversa ou por voz: \"Hórus, cria uma imagem de…\"."
             )
         }
     }
 }
 
 @Composable
+private fun FotoPartida(vm: ImagemViewModel, onEscolherFoto: () -> Unit) {
+    val foto = vm.fotoPartida
+    Cartao {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Rotulo("Partir de uma foto (opcional)")
+            if (foto == null) {
+                Explicacao("Escolha uma foto para o modelo redesenhar no estilo do pedido, ou toque em \"Variar\" numa imagem pronta.")
+                OutlinedButton(onClick = onEscolherFoto, enabled = !vm.ocupado, border = BorderStroke(1.dp, CianoFraco)) {
+                    Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null, tint = Ciano, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Escolher foto", color = TextoClaro)
+                }
+            } else {
+                val bmp: Bitmap? = remember(foto) { vm.carregarBitmap(foto, maxLado = 240) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(), contentDescription = "Foto de partida",
+                            modifier = Modifier.size(72.dp).clip(RoundedCornerShape(10.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("Força da mudança: ${(vm.forca * 100).roundToInt()}%", color = TextoClaro, fontSize = 14.sp)
+                        Explicacao("Pouca = fica parecida com a foto. Muita = muda bastante.")
+                    }
+                    IconButton(onClick = { vm.tirarFoto() }, enabled = !vm.ocupado) {
+                        Icon(Icons.Filled.Delete, contentDescription = "Tirar foto", tint = Vermelho)
+                    }
+                }
+                Slider(
+                    value = vm.forca,
+                    onValueChange = { vm.forca = (it * 20).roundToInt() / 20f },
+                    valueRange = 0.1f..1f,
+                    enabled = !vm.ocupado,
+                    colors = SliderDefaults.colors(thumbColor = Ciano, activeTrackColor = Ciano)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun Ajustes(vm: ImagemViewModel) {
     var avancado by remember { mutableStateOf(false) }
     Cartao {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Rotulo("Tamanho")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(256, 384, 512, 768).forEach { t ->
-                    FilterChip(
-                        selected = vm.tamanho == t,
-                        onClick = { if (!vm.ocupado) vm.tamanho = t },
-                        label = { Text("$t") }
+            Rotulo("Formato")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Formato.entries.forEach { f ->
+                    FilterChip(selected = vm.formato == f, onClick = { if (!vm.ocupado) vm.formato = f }, label = { Text(f.rotulo) })
+                }
+            }
+            Rotulo("Tamanho (lado maior): ${vm.largura}×${vm.altura}")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(256, 384, 512, 768, 1024).forEach { t ->
+                    FilterChip(selected = vm.tamanho == t, onClick = { if (!vm.ocupado) vm.tamanho = t }, label = { Text("$t") })
+                }
+            }
+            Rotulo("Quantas de uma vez")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                (1..4).forEach { n ->
+                    FilterChip(selected = vm.lote == n, onClick = { if (!vm.ocupado) vm.lote = n }, label = { Text("$n") })
+                }
+            }
+            if (vm.gpuDisponivel) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Usar a placa de vídeo (GPU)", color = TextoClaro, fontSize = 14.sp)
+                        Explicacao("Experimental: costuma ser bem mais rápido, mas alguns celulares travam ou geram imagem errada. Se der problema, desligue.")
+                    }
+                    Switch(
+                        checked = vm.usarGpu,
+                        onCheckedChange = { if (!vm.ocupado) vm.usarGpu = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Fundo1, checkedTrackColor = Ciano)
                     )
                 }
             }
@@ -301,7 +475,7 @@ private fun Ajustes(vm: ImagemViewModel) {
             Slider(
                 value = vm.passos.toFloat(),
                 onValueChange = { vm.passos = it.roundToInt() },
-                valueRange = 1f..40f,
+                valueRange = 1f..50f,
                 enabled = !vm.ocupado,
                 colors = SliderDefaults.colors(thumbColor = Ciano, activeTrackColor = Ciano)
             )
@@ -329,7 +503,7 @@ private fun Ajustes(vm: ImagemViewModel) {
                     colors = campoCores()
                 )
                 Rotulo("Amostrador")
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("euler_a" to "Euler a", "euler" to "Euler", "dpm++2m" to "DPM++ 2M", "lcm" to "LCM").forEach { (id, nome) ->
                         FilterChip(
                             selected = vm.metodo == id,
@@ -355,6 +529,14 @@ private fun Ajustes(vm: ImagemViewModel) {
                     enabled = !vm.ocupado,
                     colors = SliderDefaults.colors(thumbColor = Ciano, activeTrackColor = Ciano)
                 )
+                if (vm.arquivos.ampliadores.size > 1) {
+                    Escolha(
+                        titulo = "Ampliador",
+                        atual = vm.ampliadorEscolhido?.nome ?: "Nenhum",
+                        opcoes = vm.arquivos.ampliadores.map { a -> a.nome to { vm.ampliadorEscolhido = a } },
+                        habilitado = !vm.ocupado
+                    )
+                }
             }
         }
     }
@@ -375,7 +557,7 @@ private fun BotaoGerar(vm: ImagemViewModel, motorDisponivel: Boolean) {
         ) {
             Icon(Icons.Outlined.AutoAwesome, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text("Gerar imagem", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(if (vm.lote > 1) "Gerar ${vm.lote} imagens" else "Gerar imagem", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
         }
         return
     }
@@ -384,11 +566,27 @@ private fun BotaoGerar(vm: ImagemViewModel, motorDisponivel: Boolean) {
             val (texto, fracao) = when (e) {
                 EstadoGeracao.LiberandoConversa -> "Liberando a memória do modelo de conversa…" to null
                 EstadoGeracao.CarregandoModelo -> "Carregando o modelo de imagem… (pode levar um pouco)" to null
-                is EstadoGeracao.Gerando ->
-                    (if (e.total > 0) "Desenhando: passo ${e.passo} de ${e.total}" else "Desenhando…") to
+                is EstadoGeracao.Gerando -> {
+                    val qual = if (e.lote > 1) "Imagem ${e.imagem.coerceAtMost(e.lote)} de ${e.lote}: " else ""
+                    (if (e.total > 0) "${qual}passo ${e.passo} de ${e.total}" else "${qual}desenhando…") to
                         (if (e.total > 0) e.passo.toFloat() / e.total else null)
+                }
                 EstadoGeracao.Finalizando -> "Finalizando a imagem…" to null
+                is EstadoGeracao.Ampliando ->
+                    (if (e.total > 0) "Ampliando: parte ${e.feito} de ${e.total}" else "Ampliando…") to
+                        (if (e.total > 0) e.feito.toFloat() / e.total else null)
                 EstadoGeracao.Parado -> "" to null
+            }
+            vm.previa?.let { p ->
+                Image(
+                    bitmap = p.asImageBitmap(),
+                    contentDescription = "Prévia",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(p.width.toFloat() / p.height)
+                        .clip(RoundedCornerShape(12.dp)),
+                    contentScale = ContentScale.Fit
+                )
             }
             Text(texto, color = TextoClaro, fontSize = 14.sp)
             if (fracao != null) {
@@ -400,6 +598,7 @@ private fun BotaoGerar(vm: ImagemViewModel, motorDisponivel: Boolean) {
             } else {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Ciano, trackColor = CianoFraco)
             }
+            Explicacao("Pode sair do app: o Hórus continua desenhando e avisa na notificação.")
             OutlinedButton(
                 onClick = { vm.cancelar() },
                 border = BorderStroke(1.dp, Vermelho.copy(alpha = 0.6f))
@@ -408,6 +607,7 @@ private fun BotaoGerar(vm: ImagemViewModel, motorDisponivel: Boolean) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Resultado(vm: ImagemViewModel, onCompartilhar: (File) -> Unit) {
     val f = vm.resultado ?: return
@@ -425,20 +625,56 @@ private fun Resultado(vm: ImagemViewModel, onCompartilhar: (File) -> Unit) {
                     contentScale = ContentScale.Fit
                 )
             }
-            vm.infoResultado?.let { Text(it, color = TextoApagado, fontSize = 12.sp) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { vm.salvarNaGaleria(f) }, border = BorderStroke(1.dp, CianoFraco)) {
-                    Icon(Icons.Outlined.Download, contentDescription = null, tint = Ciano, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp)); Text("Galeria", color = TextoClaro)
+            if (vm.resultados.size > 1) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(vm.resultados, key = { "lote_" + it.absolutePath }) { r ->
+                        Miniatura(vm, r, selecionada = r == f, lado = 56) { vm.mostrar(r) }
+                    }
                 }
-                OutlinedButton(onClick = { onCompartilhar(f) }, border = BorderStroke(1.dp, CianoFraco)) {
-                    Icon(Icons.Filled.Share, contentDescription = null, tint = Ciano, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp)); Text("Enviar", color = TextoClaro)
+            }
+            vm.infoResultado?.let { Explicacao(it) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                AcaoResultado(Icons.Outlined.Download, "Galeria") { vm.salvarNaGaleria(f) }
+                AcaoResultado(Icons.Filled.Share, "Enviar") { onCompartilhar(f) }
+                AcaoResultado(Icons.Outlined.Shuffle, "Variar") { vm.usarComoPartida(f) }
+                AcaoResultado(Icons.Outlined.Replay, "Repetir ajustes") { vm.repetirAjustes(f) }
+                if (vm.arquivos.ampliadores.isNotEmpty()) {
+                    AcaoResultado(Icons.Outlined.OpenInFull, "Ampliar") { vm.ampliar(f) }
                 }
-                IconButton(onClick = { vm.apagar(f) }) {
+                IconButton(onClick = { vm.apagar(f) }, enabled = !vm.ocupado) {
                     Icon(Icons.Filled.Delete, contentDescription = "Apagar", tint = Vermelho)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AcaoResultado(icone: androidx.compose.ui.graphics.vector.ImageVector, texto: String, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, border = BorderStroke(1.dp, CianoFraco)) {
+        Icon(icone, contentDescription = null, tint = Ciano, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(texto, color = TextoClaro, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun Miniatura(vm: ImagemViewModel, f: File, selecionada: Boolean, lado: Int, onClick: () -> Unit) {
+    val miniatura: Bitmap? = remember(f) { vm.carregarBitmap(f, maxLado = 160) }
+    Box(
+        Modifier
+            .size(lado.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .border(if (selecionada) 2.dp else 1.dp, if (selecionada) Ciano else CianoFraco, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+    ) {
+        if (miniatura != null) {
+            Image(
+                bitmap = miniatura.asImageBitmap(),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
         }
     }
 }
@@ -450,28 +686,57 @@ private fun Galeria(vm: ImagemViewModel) {
         Rotulo("Suas imagens (${vm.galeria.size})")
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(vm.galeria, key = { it.absolutePath }) { f ->
-                val miniatura: Bitmap? = remember(f) { vm.carregarBitmap(f, maxLado = 160) }
+                Miniatura(vm, f, selecionada = vm.resultado == f, lado = 84) { vm.mostrar(f) }
+            }
+        }
+    }
+}
+
+/** Linha de um arquivo de imagem na tela de Modelos (com botão de apagar). */
+@Composable
+fun ArquivoImagemItem(arquivo: ModeloImagem, onApagar: () -> Unit) {
+    var confirmar by remember { mutableStateOf(false) }
+    if (confirmar) {
+        AlertDialog(
+            onDismissRequest = { confirmar = false },
+            title = { Text("Apagar arquivo?") },
+            text = { Text("${arquivo.nome} (${tamanhoLegivel(arquivo.tamanhoBytes)}) será apagado da pasta de modelos.") },
+            confirmButton = { TextButton(onClick = { confirmar = false; onApagar() }) { Text("Apagar") } },
+            dismissButton = { TextButton(onClick = { confirmar = false }) { Text("Cancelar") } },
+        )
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Outlined.Image, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(arquivo.nome, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
-                        .size(84.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .border(
-                            if (vm.resultado == f) 2.dp else 1.dp,
-                            if (vm.resultado == f) Ciano else CianoFraco,
-                            RoundedCornerShape(10.dp)
-                        )
-                        .clickable { vm.mostrar(f) }
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Amarelo.copy(alpha = 0.18f))
+                        .padding(horizontal = 6.dp, vertical = 1.dp)
                 ) {
-                    if (miniatura != null) {
-                        Image(
-                            bitmap = miniatura.asImageBitmap(),
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                    }
+                    Text("Imagem · ${arquivo.tipo.rotulo}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
                 }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    tamanhoLegivel(arquivo.tamanhoBytes),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
+        }
+        IconButton(onClick = { confirmar = true }) {
+            Icon(Icons.Filled.Delete, contentDescription = "Apagar", tint = MaterialTheme.colorScheme.error)
         }
     }
 }

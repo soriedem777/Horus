@@ -21,6 +21,11 @@ class ImagemFragment : Fragment() {
 
     private val viewModel: ImagemViewModel by viewModels()
 
+    // Seletor de fotos do sistema: não precisa de permissão de galeria.
+    private val escolherFoto = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) viewModel.definirFoto(uri) }
+
     private val motorDisponivel: Boolean
         get() = Build.SUPPORTED_64_BIT_ABIS.contains("arm64-v8a")
 
@@ -37,6 +42,17 @@ class ImagemFragment : Fragment() {
                     motorDisponivel = motorDisponivel,
                     onVoltar = { findNavController().popBackStack() },
                     onCompartilhar = { compartilhar(it) },
+                    onEscolherFoto = {
+                        try {
+                            escolherFoto.launch(
+                                androidx.activity.result.PickVisualMediaRequest(
+                                    androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+                                )
+                            )
+                        } catch (e: Exception) {
+                            Toast.makeText(requireContext(), "Não consegui abrir as fotos.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
                     onAviso = { Toast.makeText(requireContext(), it, Toast.LENGTH_SHORT).show() },
                 )
             }

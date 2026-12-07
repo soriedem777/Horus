@@ -3,9 +3,10 @@ package com.druk.imagem
 /**
  * Ponte para o motor de imagem (libhorusimg.so, stable-diffusion.cpp).
  *
- * Só deve ser usada dentro do processo ":imagem" (ImagemService), um
- * modelo por vez. As chamadas de [nativeCreate] e [nativeGenerate] bloqueiam
- * por bastante tempo: rode fora da thread principal.
+ * Só deve ser usada dentro do processo ":imagem" (ImagemService), um modelo
+ * por vez. As chamadas bloqueiam por bastante tempo: rode fora da thread
+ * principal. As opções vão em pares chave/valor (veja a documentação do
+ * stable-diffusion.cpp, docs/guides/c_api.md).
  */
 object SdNative {
 
@@ -19,26 +20,49 @@ object SdNative {
 
     val disponivel: Boolean get() = erroDeCarga == null
 
+    /** Compilado com suporte à placa de vídeo (Vulkan)? */
+    val comVulkan: Boolean get() = BuildConfig.COM_VULKAN
+
     /** Abre o modelo. Retorna 0 em caso de erro (veja [nativeLastError]). */
-    @JvmStatic external fun nativeCreate(modelPath: String, vaePath: String?, nThreads: Int): Long
+    @JvmStatic external fun nativeCreate(chaves: Array<String>, valores: Array<String>): Long
 
     @JvmStatic external fun nativeModelVersion(handle: Long): String
 
-    /** Retorna [largura, altura, pixels ARGB...] ou null em caso de erro. */
+    /**
+     * Gera uma ou mais imagens. Retorna [n, w1, h1, pixels1..., w2, h2, ...]
+     * (pixels ARGB) ou null em caso de erro.
+     */
     @JvmStatic external fun nativeGenerate(
         handle: Long,
-        prompt: String,
-        negative: String,
-        width: Int,
-        height: Int,
-        steps: Int,
-        cfg: Float,
-        seed: Long,
-        method: String?,
+        chaves: Array<String>,
+        valores: Array<String>,
+        loras: Array<String>,
+        pesosLora: FloatArray,
+        fotoPartida: IntArray?,
+        larguraFoto: Int,
+        alturaFoto: Int,
     ): IntArray?
 
-    /** [etapa, feito, total]. Etapa: 0 parado, 1 carregando, 2 gerando, 3 finalizando. */
+    /** Amplia com um modelo ESRGAN. Retorna [w, h, pixels...] ou null. */
+    @JvmStatic external fun nativeUpscale(
+        chaves: Array<String>,
+        valores: Array<String>,
+        pixels: IntArray,
+        largura: Int,
+        altura: Int,
+    ): IntArray?
+
+    /** Fator de ampliação do arquivo (2, 4...) ou 0 se não for um ampliador. */
+    @JvmStatic external fun nativeProbeUpscaler(caminho: String): Int
+
+    /**
+     * [etapa, feito, total, imagem atual, lote, versão da prévia].
+     * Etapa: 0 parado, 1 carregando, 2 gerando, 3 finalizando, 4 ampliando.
+     */
     @JvmStatic external fun nativeProgress(): LongArray
+
+    /** Última prévia [w, h, pixels...] ou null. */
+    @JvmStatic external fun nativePreview(): IntArray?
 
     @JvmStatic external fun nativeCancel(handle: Long)
 

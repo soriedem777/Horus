@@ -90,6 +90,7 @@
         <service
             android:name="com.druk.lmplayground.imagem.ImagemService"
             android:process=":imagem"
+            android:foregroundServiceType="dataSync"
             android:exported="false" />
 
         <!-- AppCompat per-app language: enables automatic storage of the user's language

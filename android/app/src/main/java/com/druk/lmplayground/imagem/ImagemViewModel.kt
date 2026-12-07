@@ -1,5 +1,6 @@
 package com.druk.lmplayground.imagem
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.ComponentName
 import android.content.ContentValues
@@ -8,6 +9,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -19,6 +21,7 @@ import android.os.RemoteException
 import android.provider.MediaStore
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -29,44 +32,76 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.util.Locale
+import kotlin.math.roundToInt
 
 /** Estado de uma geração em andamento. */
 sealed interface EstadoGeracao {
     data object Parado : EstadoGeracao
     data object LiberandoConversa : EstadoGeracao
     data object CarregandoModelo : EstadoGeracao
-    data class Gerando(val passo: Long, val total: Long) : EstadoGeracao
+    data class Gerando(val passo: Long, val total: Long, val imagem: Int, val lote: Int) : EstadoGeracao
     data object Finalizando : EstadoGeracao
+    data class Ampliando(val feito: Long, val total: Long) : EstadoGeracao
 }
+
+enum class Formato(val rotulo: String) { QUADRADO("Quadrado"), RETRATO("Retrato"), PAISAGEM("Paisagem") }
 
 class ImagemViewModel(app: Application) : AndroidViewModel(app) {
 
     private val prefs = app.getSharedPreferences("imagem_tela", Context.MODE_PRIVATE)
 
-    val modelos = mutableStateListOf<ModeloImagem>()
+    // ---------- arquivos ----------
+    var arquivos by mutableStateOf(ArquivosImagem(emptyList()))
+        private set
     var procurando by mutableStateOf(false)
         private set
     var modeloEscolhido by mutableStateOf<ModeloImagem?>(null)
         private set
+    var vaeEscolhido by mutableStateOf<ModeloImagem?>(null)
+    val codificadoresEscolhidos = mutableStateListOf<ModeloImagem>()
+    /** nome da LoRA -> peso */
+    val lorasEscolhidas = mutableStateMapOf<String, Float>()
+    var ampliadorEscolhido by mutableStateOf<ModeloImagem?>(null)
 
+    // ---------- ajustes ----------
     var prompt by mutableStateOf(prefs.getString("prompt", "") ?: "")
     var negativo by mutableStateOf(prefs.getString("negativo", NEGATIVO_PADRAO) ?: NEGATIVO_PADRAO)
     var tamanho by mutableStateOf(prefs.getInt("tamanho", 512))
+    var formato by mutableStateOf(
+        runCatching { Formato.valueOf(prefs.getString("formato", "QUADRADO") ?: "QUADRADO") }.getOrDefault(Formato.QUADRADO)
+    )
     var passos by mutableStateOf(prefs.getInt("passos", 20))
     var cfg by mutableStateOf(prefs.getFloat("cfg", 7f))
     var semente by mutableStateOf(prefs.getLong("semente", -1L))
     var metodo by mutableStateOf(prefs.getString("metodo", "euler_a") ?: "euler_a")
     var threads by mutableStateOf(prefs.getInt("threads", threadsPadrao()))
+    var lote by mutableStateOf(prefs.getInt("lote", 1))
+    var usarGpu by mutableStateOf(prefs.getBoolean("gpu", false))
+    var forca by mutableStateOf(prefs.getFloat("forca", 0.6f))
+    var fotoPartida by mutableStateOf<File?>(null)
+        private set
 
+    // BuildConfig direto: não carrega a biblioteca nativa no processo do app.
+    val gpuDisponivel: Boolean get() = com.druk.imagem.BuildConfig.COM_VULKAN
+
+    // ---------- andamento e resultados ----------
     var estado by mutableStateOf<EstadoGeracao>(EstadoGeracao.Parado)
         private set
     var erro by mutableStateOf<String?>(null)
     var aviso by mutableStateOf<String?>(null)
+    var previa by mutableStateOf<Bitmap?>(null)
+        private set
+    val resultados = mutableStateListOf<File>()
     var resultado by mutableStateOf<File?>(null)
         private set
     var infoResultado by mutableStateOf<String?>(null)
         private set
     val galeria = mutableStateListOf<File>()
+
+    /** Texto do aviso de memória esperando confirmação ("Gerar mesmo assim"). */
+    var avisoMemoria by mutableStateOf<String?>(null)
+        private set
 
     var melhorando by mutableStateOf(false)
         private set
@@ -75,9 +110,13 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
 
     val ocupado: Boolean get() = estado != EstadoGeracao.Parado || melhorando
 
+    val largura: Int get() = dimensoes().first
+    val altura: Int get() = dimensoes().second
+
     private var servico: Messenger? = null
     private var ligado = false
-    private var pedidoPendente: Bundle? = null
+    private val pendentes = mutableListOf<Pair<Int, Bundle>>()
+    private var gerarDepoisDeProcurar = false
 
     private val respostas = Messenger(object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
@@ -85,22 +124,36 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
             when (msg.what) {
                 ImagemService.MSG_PROGRESSO -> {
                     if (estado == EstadoGeracao.Parado) return
+                    val feito = d.getLong(ImagemService.K_FEITO)
+                    val total = d.getLong(ImagemService.K_TOTAL)
                     estado = when (d.getInt(ImagemService.K_ETAPA)) {
                         1 -> EstadoGeracao.CarregandoModelo
-                        2 -> EstadoGeracao.Gerando(d.getLong(ImagemService.K_FEITO), d.getLong(ImagemService.K_TOTAL))
+                        2 -> EstadoGeracao.Gerando(feito, total, d.getInt(ImagemService.K_INDICE, 1), d.getInt(ImagemService.K_LOTE, 1))
                         3 -> EstadoGeracao.Finalizando
+                        4 -> EstadoGeracao.Ampliando(feito, total)
                         else -> estado
                     }
                 }
+                ImagemService.MSG_PREVIA -> {
+                    if (estado == EstadoGeracao.Parado) return
+                    val caminho = d.getString(ImagemService.K_ARQUIVO_PREVIA) ?: return
+                    previa = BitmapFactory.decodeFile(caminho)
+                }
                 ImagemService.MSG_PRONTO -> {
                     estado = EstadoGeracao.Parado
-                    val f = File(d.getString(ImagemService.K_CAMINHO) ?: return)
-                    resultado = f
-                    infoResultado = "Pronta em ${d.getLong(ImagemService.K_SEGUNDOS)} s · semente ${d.getLong(ImagemService.K_SEMENTE_USADA)}"
+                    previa = null
+                    val caminhos = d.getStringArrayList(ImagemService.K_CAMINHOS) ?: arrayListOf()
+                    val novos = caminhos.map { File(it) }
+                    resultados.clear()
+                    resultados.addAll(novos)
+                    resultado = novos.firstOrNull()
+                    val qtd = if (novos.size > 1) "${novos.size} imagens prontas" else "Pronta"
+                    infoResultado = "$qtd em ${d.getLong(ImagemService.K_SEGUNDOS)} s"
                     carregarGaleria()
                 }
                 ImagemService.MSG_ERRO -> {
                     estado = EstadoGeracao.Parado
+                    previa = null
                     erro = d.getString(ImagemService.K_MENSAGEM)
                 }
             }
@@ -110,16 +163,22 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     private val conexao = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             servico = Messenger(binder)
-            pedidoPendente?.let { enviar(it) }
-            pedidoPendente = null
+            val fila = pendentes.toList()
+            pendentes.clear()
+            fila.forEach { (oQue, dados) -> enviar(oQue, dados) }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
             servico = null
+            if (ligado) {
+                try { getApplication<Application>().unbindService(this) } catch (_: Throwable) {}
+            }
+            ligado = false
             if (estado != EstadoGeracao.Parado) {
                 estado = EstadoGeracao.Parado
+                previa = null
                 erro = "O motor de imagem fechou de repente (provavelmente faltou memória). " +
-                    "Tente um tamanho menor ou um modelo mais leve."
+                    "Tente um tamanho menor, menos imagens de uma vez ou um modelo mais leve."
             }
         }
     }
@@ -127,20 +186,56 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     init {
         procurarModelos()
         carregarGaleria()
+        // Pedido vindo da conversa ou da voz.
+        viewModelScope.launch {
+            ImagemModo.pedidoPendente.collect { pedido ->
+                if (pedido != null) {
+                    ImagemModo.pedidoPendente.value = null
+                    prompt = pedido
+                    promptAnterior = null
+                    if (procurando || modeloEscolhido == null) gerarDepoisDeProcurar = true
+                    else melhorarEGerar()
+                }
+            }
+        }
     }
+
+    // ---------- modelos ----------
 
     fun procurarModelos() {
         if (procurando) return
         procurando = true
         viewModelScope.launch {
             val lista = withContext(Dispatchers.IO) {
-                try { ModelosImagem.listar(getApplication()) } catch (_: Throwable) { emptyList() }
+                try { ModelosImagem.listar(getApplication()) } catch (_: Throwable) { ArquivosImagem(emptyList()) }
             }
-            modelos.clear()
-            modelos.addAll(lista)
+            arquivos = lista
             val ultimo = prefs.getString("modelo", null)
-            modeloEscolhido = lista.firstOrNull { it.nome == ultimo } ?: modeloEscolhido?.let { m -> lista.firstOrNull { it.nome == m.nome } } ?: lista.firstOrNull()
+            modeloEscolhido = lista.modelos.firstOrNull { it.nome == ultimo }
+                ?: modeloEscolhido?.let { m -> lista.modelos.firstOrNull { it.nome == m.nome } }
+                ?: lista.modelos.firstOrNull()
+            vaeEscolhido = lista.vaes.firstOrNull { it.nome == prefs.getString("vae", null) }
+            val cods = prefs.getStringSet("codificadores", emptySet()) ?: emptySet()
+            codificadoresEscolhidos.clear()
+            codificadoresEscolhidos.addAll(lista.codificadores.filter { it.nome in cods })
+            if (modeloEscolhido?.tipo == TipoArquivoImagem.DIFUSAO) completarPartes()
+            val loras = prefs.getStringSet("loras", emptySet()) ?: emptySet()
+            val nomesLora = lista.loras.map { it.nome }.toSet()
+            lorasEscolhidas.keys.toList().filter { it !in nomesLora }.forEach { lorasEscolhidas.remove(it) }
+            lista.loras.filter { it.nome in loras }.forEach { l ->
+                if (l.nome !in lorasEscolhidas) lorasEscolhidas[l.nome] = prefs.getFloat("lora_" + l.nome, 0.8f)
+            }
+            ampliadorEscolhido = lista.ampliadores.firstOrNull { it.nome == prefs.getString("ampliador", null) }
+                ?: lista.ampliadores.firstOrNull()
             procurando = false
+            if (gerarDepoisDeProcurar) {
+                gerarDepoisDeProcurar = false
+                if (modeloEscolhido == null) {
+                    erro = "Pedido recebido, mas não achei nenhum modelo de imagem na pasta de modelos."
+                } else {
+                    melhorarEGerar()
+                }
+            }
         }
     }
 
@@ -148,88 +243,250 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         val mudou = modeloEscolhido?.nome != m.nome
         modeloEscolhido = m
         prefs.edit().putString("modelo", m.nome).apply()
-        if (mudou && m.rapido) {
-            passos = 4
-            cfg = 1f
-            metodo = "euler_a"
-            aviso = "Modelo rápido: ajustei para 4 passos e CFG 1."
+        if (!mudou) return
+        val n = m.nome.lowercase()
+        when {
+            "flux" in n || "chroma" in n -> {
+                passos = if ("schnell" in n) 4 else 20
+                cfg = 1f
+                metodo = "euler"
+                if (tamanho < 512) tamanho = 512
+                aviso = "Flux: ajustei passos, CFG 1 e amostrador Euler."
+            }
+            m.rapido -> {
+                passos = 4
+                cfg = 1f
+                metodo = "euler_a"
+                aviso = "Modelo rápido: ajustei para 4 passos e CFG 1."
+            }
+        }
+        if (m.ehGrande && tamanho < 512) tamanho = 512
+        if (m.tipo == TipoArquivoImagem.DIFUSAO) completarPartes()
+    }
+
+    /** Para modelos só de difusão: escolhe sozinho VAE e codificadores se ninguém escolheu. */
+    private fun completarPartes() {
+        if (vaeEscolhido == null) vaeEscolhido = arquivos.vaes.firstOrNull()
+        if (codificadoresEscolhidos.isEmpty()) {
+            arquivos.codificadores.groupBy { it.chaveCodificador }.values.forEach { codificadoresEscolhidos += it.first() }
         }
     }
 
-    fun gerar() {
+    fun alternarCodificador(m: ModeloImagem) {
+        if (codificadoresEscolhidos.any { it.nome == m.nome }) {
+            codificadoresEscolhidos.removeAll { it.nome == m.nome }
+        } else {
+            codificadoresEscolhidos.removeAll { it.chaveCodificador == m.chaveCodificador }
+            codificadoresEscolhidos += m
+        }
+    }
+
+    fun alternarLora(m: ModeloImagem) {
+        if (m.nome in lorasEscolhidas) lorasEscolhidas.remove(m.nome) else lorasEscolhidas[m.nome] = 0.8f
+    }
+
+    // ---------- foto de partida ----------
+
+    fun definirFoto(uri: Uri) {
+        viewModelScope.launch {
+            val f = withContext(Dispatchers.IO) { copiarFoto(uri) }
+            if (f == null) {
+                erro = "Não consegui abrir essa foto."
+            } else {
+                fotoPartida = f
+                aviso = "Foto de partida escolhida. Força menor = mais parecida com a foto."
+            }
+        }
+    }
+
+    fun usarComoPartida(f: File) {
+        viewModelScope.launch {
+            val copia = withContext(Dispatchers.IO) { copiarFoto(Uri.fromFile(f)) }
+            if (copia != null) {
+                fotoPartida = copia
+                aviso = "Esta imagem agora é a foto de partida (para fazer variações)."
+            }
+        }
+    }
+
+    fun tirarFoto() {
+        fotoPartida?.delete()
+        fotoPartida = null
+    }
+
+    private fun copiarFoto(uri: Uri): File? = try {
+        val ctx = getApplication<Application>()
+        val bmp = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+        if (bmp == null) {
+            null
+        } else {
+            val maior = maxOf(bmp.width, bmp.height)
+            val escala = if (maior > 1024) 1024f / maior else 1f
+            val reduzida = if (escala < 1f) {
+                Bitmap.createScaledBitmap(bmp, (bmp.width * escala).roundToInt(), (bmp.height * escala).roundToInt(), true)
+            } else {
+                bmp
+            }
+            val destino = File(ctx.cacheDir, "foto_partida_${System.currentTimeMillis()}.jpg")
+            destino.outputStream().use { reduzida.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            if (reduzida !== bmp) reduzida.recycle()
+            bmp.recycle()
+            destino
+        }
+    } catch (_: Throwable) {
+        null
+    }
+
+    // ---------- gerar ----------
+
+    private fun dimensoes(): Pair<Int, Int> {
+        fun r64(v: Float) = ((v / 64f).roundToInt() * 64).coerceAtLeast(64)
+        val b = tamanho.toFloat()
+        return when (formato) {
+            Formato.QUADRADO -> tamanho to tamanho
+            Formato.RETRATO -> r64(b * 2f / 3f) to tamanho
+            Formato.PAISAGEM -> tamanho to r64(b * 2f / 3f)
+        }
+    }
+
+    private fun arquivosUsados(): List<ModeloImagem> {
+        val m = modeloEscolhido ?: return emptyList()
+        val lista = mutableListOf(m)
+        vaeEscolhido?.let { lista += it }
+        if (m.tipo == TipoArquivoImagem.DIFUSAO) lista += codificadoresEscolhidos
+        arquivos.loras.filter { it.nome in lorasEscolhidas }.forEach { lista += it }
+        return lista
+    }
+
+    /** Aviso se os arquivos parecem grandes demais para a memória do celular. */
+    private fun verificarMemoria(): String? {
+        val m = modeloEscolhido ?: return null
+        if (prefs.getBoolean("memoria_ok_" + m.nome, false)) return null
+        val am = getApplication<Application>().getSystemService(ActivityManager::class.java) ?: return null
+        val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        val bytes = arquivosUsados().sumOf { it.tamanhoBytes }
+        val pixels = largura.toLong() * altura * lote
+        val precisa = (bytes * 1.15).toLong() + 400L * 1024 * 1024 + pixels * 1500L
+        val limite = (info.totalMem * 0.70).toLong()
+        if (precisa <= limite) return null
+        return "Esse modelo e esses ajustes podem precisar de uns ${gb(precisa)} de memória, " +
+            "e o celular tem ${gb(info.totalMem)} no total. O motor pode fechar no meio. " +
+            "Dá para tentar um tamanho menor, uma imagem por vez ou um modelo mais leve (Q4)."
+    }
+
+    fun confirmarMemoria() {
+        modeloEscolhido?.let { prefs.edit().putBoolean("memoria_ok_" + it.nome, true).apply() }
+        avisoMemoria = null
+        gerar(ignorarMemoria = true)
+    }
+
+    fun cancelarAvisoMemoria() {
+        avisoMemoria = null
+    }
+
+    private fun backend(): String = if (usarGpu && gpuDisponivel) "vulkan0" else "cpu"
+
+    fun gerar(ignorarMemoria: Boolean = false) {
         val m = modeloEscolhido ?: run { erro = "Escolha um modelo de imagem primeiro."; return }
         if (prompt.isBlank()) { erro = "Escreva o que você quer na imagem."; return }
         if (ocupado) return
+        if (m.tipo == TipoArquivoImagem.DIFUSAO && codificadoresEscolhidos.isEmpty()) {
+            erro = "Esse arquivo tem só a parte de difusão. Coloque na pasta também o codificador de texto " +
+                "(ex.: clip_l e t5xxl para Flux) e o VAE, e escolha em \"Partes do modelo\"."
+            return
+        }
+        if (!ignorarMemoria) {
+            verificarMemoria()?.let { avisoMemoria = it; return }
+        }
         erro = null
         salvarPreferencias()
 
+        val (w, h) = dimensoes()
+        val ctxChaves = arrayListOf<String>()
+        val ctxValores = arrayListOf<String>()
+        fun ctx(k: String, v: String) { ctxChaves += k; ctxValores += v }
+        if (m.tipo == TipoArquivoImagem.DIFUSAO) {
+            ctx("diffusion_model_path", m.uri.toString())
+            codificadoresEscolhidos.distinctBy { it.chaveCodificador }.forEach { ctx(it.chaveCodificador, it.uri.toString()) }
+        } else {
+            ctx("model_path", m.uri.toString())
+        }
+        vaeEscolhido?.let { ctx("vae_path", it.uri.toString()) }
+        ctx("n_threads", threads.toString())
+        ctx("enable_mmap", "true")
+        ctx("backend", backend())
+
+        val genChaves = arrayListOf<String>()
+        val genValores = arrayListOf<String>()
+        fun gen(k: String, v: String) { genChaves += k; genValores += v }
+        gen("prompt", prompt.trim())
+        gen("negative_prompt", negativo.trim())
+        gen("width", w.toString())
+        gen("height", h.toString())
+        val sementeUsada = if (semente >= 0) semente else (System.nanoTime() and 0x7fffffffL)
+        gen("seed", sementeUsada.toString())
+        gen("sample.steps", passos.toString())
+        gen("sample.guidance.txt_cfg", String.format(Locale.US, "%.2f", cfg))
+        gen("sample.method", metodo)
+        if (lote > 1) gen("batch_count", lote.toString())
+        if (w > 640 || h > 640) gen("vae_tiling.enabled", "true")
+        val foto = fotoPartida?.takeIf { it.exists() }
+        if (foto != null) gen("strength", String.format(Locale.US, "%.2f", forca))
+
+        val lorasUsadas = arquivos.loras.filter { it.nome in lorasEscolhidas }
+        val meta = MetaImagem(
+            prompt = prompt.trim(), negativo = negativo.trim(), largura = w, altura = h,
+            passos = passos, cfg = cfg, semente = sementeUsada, metodo = metodo, modelo = m.nome,
+            forca = if (foto != null) forca else null, loras = lorasUsadas.map { it.nome },
+        )
+
         val pedido = Bundle().apply {
-            putString(ImagemService.K_URI, m.uri.toString())
-            putString(ImagemService.K_NOME, m.nome)
-            putString(ImagemService.K_PROMPT, prompt.trim())
-            putString(ImagemService.K_NEGATIVO, negativo.trim())
-            putInt(ImagemService.K_LARGURA, tamanho)
-            putInt(ImagemService.K_ALTURA, tamanho)
-            putInt(ImagemService.K_PASSOS, passos)
-            putFloat(ImagemService.K_CFG, cfg)
-            putLong(ImagemService.K_SEMENTE, semente)
-            putString(ImagemService.K_METODO, metodo)
-            putInt(ImagemService.K_THREADS, threads)
+            putStringArrayList(ImagemService.K_CTX_CHAVES, ctxChaves)
+            putStringArrayList(ImagemService.K_CTX_VALORES, ctxValores)
+            putStringArrayList(ImagemService.K_GEN_CHAVES, genChaves)
+            putStringArrayList(ImagemService.K_GEN_VALORES, genValores)
+            putStringArrayList(ImagemService.K_LORAS, ArrayList(lorasUsadas.map { it.uri.toString() }))
+            putFloatArray(ImagemService.K_PESOS_LORA, lorasUsadas.map { lorasEscolhidas[it.nome] ?: 0.8f }.toFloatArray())
+            foto?.let { putString(ImagemService.K_FOTO, it.absolutePath) }
+            putInt(ImagemService.K_LARGURA, w)
+            putInt(ImagemService.K_ALTURA, h)
+            putString(ImagemService.K_META, meta.paraJson())
         }
 
+        previa = null
         viewModelScope.launch {
-            // Primeiro tira o modelo de conversa da memória.
-            if (!ImagemModo.ativo.value) {
-                estado = EstadoGeracao.LiberandoConversa
-                ImagemModo.ativo.value = true
-                withTimeoutOrNull(10_000) { ImagemModo.conversaLiberada.first { it } }
-            }
+            liberarConversa()
             estado = EstadoGeracao.CarregandoModelo
-            val s = servico
-            if (s != null) enviar(pedido) else {
-                pedidoPendente = pedido
-                ligar()
-            }
+            mandar(ImagemService.MSG_GERAR, pedido)
         }
     }
 
-    /**
-     * Usa o modelo de conversa para traduzir e detalhar o pedido. Se ele foi
-     * desligado para gerar uma imagem, fecha o motor de imagem e religa a
-     * conversa antes (o próximo "Gerar" troca de novo).
-     */
-    fun melhorarPedido() {
+    private suspend fun liberarConversa() {
+        if (!ImagemModo.ativo.value) {
+            estado = EstadoGeracao.LiberandoConversa
+            ImagemModo.ativo.value = true
+            withTimeoutOrNull(10_000) { ImagemModo.conversaLiberada.first { it } }
+        }
+    }
+
+    fun ampliar(f: File) {
+        val amp = ampliadorEscolhido ?: run {
+            erro = "Coloque na pasta de modelos um ampliador ESRGAN (ex.: RealESRGAN_x4plus_anime_6B.pth) e toque em ↻."
+            return
+        }
         if (ocupado) return
-        if (prompt.isBlank()) { erro = "Escreva primeiro a sua ideia, em português mesmo."; return }
-        val f = ImagemModo.melhorador
-            ?: run { erro = "Abra esta tela a partir da conversa para usar o modelo de texto."; return }
         erro = null
-        melhorando = true
-        viewModelScope.launch {
-            val religar = ImagemModo.ativo.value
-            if (religar) {
-                desligar()
-                ImagemModo.ativo.value = false
-            }
-            try {
-                val original = prompt.trim()
-                val novo = f(original, religar)
-                promptAnterior = original
-                prompt = novo
-                salvarPreferencias()
-            } catch (e: IllegalStateException) {
-                erro = e.message
-            } catch (e: Throwable) {
-                erro = "Não consegui melhorar o pedido: ${e.message ?: e.javaClass.simpleName}"
-            } finally {
-                melhorando = false
-            }
+        val pedido = Bundle().apply {
+            putStringArrayList(ImagemService.K_CTX_CHAVES, arrayListOf("model_path", "n_threads", "backend"))
+            putStringArrayList(ImagemService.K_CTX_VALORES, arrayListOf(amp.uri.toString(), threads.toString(), backend()))
+            putString(ImagemService.K_IMAGEM, f.absolutePath)
         }
-    }
-
-    fun desfazerMelhoria() {
-        promptAnterior?.let { prompt = it }
-        promptAnterior = null
+        prefs.edit().putString("ampliador", amp.nome).apply()
+        viewModelScope.launch {
+            liberarConversa()
+            estado = EstadoGeracao.Ampliando(0, 0)
+            mandar(ImagemService.MSG_AMPLIAR, pedido)
+        }
     }
 
     fun cancelar() {
@@ -238,9 +495,18 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         } catch (_: RemoteException) {}
     }
 
-    private fun enviar(pedido: Bundle) {
+    private fun mandar(oQue: Int, pedido: Bundle) {
+        if (servico != null) {
+            enviar(oQue, pedido)
+        } else {
+            pendentes += oQue to pedido
+            ligar()
+        }
+    }
+
+    private fun enviar(oQue: Int, pedido: Bundle) {
         try {
-            servico?.send(Message.obtain(null, ImagemService.MSG_GERAR).apply {
+            servico?.send(Message.obtain(null, oQue).apply {
                 data = pedido
                 replyTo = respostas
             })
@@ -253,7 +519,10 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     private fun ligar() {
         if (ligado) return
         val ctx = getApplication<Application>()
-        ligado = ctx.bindService(Intent(ctx, ImagemService::class.java), conexao, Context.BIND_AUTO_CREATE)
+        val intent = Intent(ctx, ImagemService::class.java)
+        // Iniciado + ligado: pode ficar em primeiro plano durante a geração.
+        try { ctx.startService(intent) } catch (_: Throwable) {}
+        ligado = ctx.bindService(intent, conexao, Context.BIND_AUTO_CREATE)
         if (!ligado) {
             estado = EstadoGeracao.Parado
             erro = "Não consegui iniciar o motor de imagem."
@@ -266,28 +535,111 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         }
         ligado = false
         servico = null
+        pendentes.clear()
     }
+
+    // ---------- melhorar pedido ----------
+
+    /**
+     * Usa o modelo de conversa para traduzir e detalhar o pedido. Se ele foi
+     * desligado para gerar uma imagem, fecha o motor de imagem e religa a
+     * conversa antes (o próximo "Gerar" troca de novo).
+     */
+    fun melhorarPedido(depois: (() -> Unit)? = null) {
+        if (ocupado) return
+        if (prompt.isBlank()) { erro = "Escreva primeiro a sua ideia, em português mesmo."; return }
+        val f = ImagemModo.melhorador
+        if (f == null) {
+            if (depois != null) depois() else erro = "Abra esta tela a partir da conversa para usar o modelo de texto."
+            return
+        }
+        erro = null
+        melhorando = true
+        viewModelScope.launch {
+            val religar = ImagemModo.ativo.value
+            if (religar) {
+                desligar()
+                ImagemModo.ativo.value = false
+            }
+            var ok = false
+            try {
+                val original = prompt.trim()
+                val novo = f(original, religar)
+                promptAnterior = original
+                prompt = novo
+                salvarPreferencias()
+                ok = true
+            } catch (e: IllegalStateException) {
+                erro = e.message
+            } catch (e: Throwable) {
+                erro = "Não consegui melhorar o pedido: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                melhorando = false
+            }
+            if (depois != null) {
+                if (!ok) aviso = "Vou desenhar com o pedido do jeito que está."
+                erro = null
+                depois()
+            }
+        }
+    }
+
+    private fun melhorarEGerar() = melhorarPedido(depois = { gerar() })
+
+    fun desfazerMelhoria() {
+        promptAnterior?.let { prompt = it }
+        promptAnterior = null
+    }
+
+    // ---------- galeria ----------
 
     fun carregarGaleria() {
         viewModelScope.launch {
-            val arquivos = withContext(Dispatchers.IO) {
+            val lista = withContext(Dispatchers.IO) {
                 ImagemService.pastaImagens(getApplication()).listFiles { f -> f.name.endsWith(".png") }
                     ?.sortedByDescending { it.lastModified() } ?: emptyList()
             }
             galeria.clear()
-            galeria.addAll(arquivos)
+            galeria.addAll(lista)
         }
     }
 
     fun mostrar(f: File) {
         resultado = f
-        infoResultado = null
+        infoResultado = MetaImagem.daImagem(f)?.let { "${it.largura}×${it.altura} · ${it.passos} passos · semente ${it.semente}" }
     }
 
     fun apagar(f: File) {
         f.delete()
-        if (resultado == f) { resultado = null; infoResultado = null }
+        File(f.parentFile, f.name.removeSuffix(".png") + ".json").delete()
+        resultados.remove(f)
+        if (resultado == f) {
+            resultado = resultados.firstOrNull()
+            infoResultado = null
+        }
         carregarGaleria()
+    }
+
+    /** Coloca de volta o pedido e os ajustes usados nesta imagem. */
+    fun repetirAjustes(f: File) {
+        val meta = MetaImagem.daImagem(f) ?: run { aviso = "Essa imagem não tem os ajustes guardados."; return }
+        prompt = meta.prompt
+        negativo = meta.negativo
+        passos = meta.passos
+        cfg = meta.cfg
+        semente = meta.semente
+        metodo = meta.metodo
+        val maior = maxOf(meta.largura, meta.altura)
+        tamanho = listOf(256, 384, 512, 768, 1024).minByOrNull { kotlin.math.abs(it - maior) } ?: 512
+        formato = when {
+            meta.largura > meta.altura -> Formato.PAISAGEM
+            meta.altura > meta.largura -> Formato.RETRATO
+            else -> Formato.QUADRADO
+        }
+        arquivos.modelos.firstOrNull { it.nome == meta.modelo }?.let { modeloEscolhido = it }
+        lorasEscolhidas.clear()
+        arquivos.loras.filter { it.nome in meta.loras }.forEach { lorasEscolhidas[it.nome] = 0.8f }
+        aviso = "Ajustes de volta. Mude a semente para variar ou toque em Gerar para repetir."
     }
 
     /** Copia para Imagens/Horus no aparelho (não precisa de permissão). */
@@ -325,16 +677,24 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun salvarPreferencias() {
-        prefs.edit()
+        val e = prefs.edit()
             .putString("prompt", prompt)
             .putString("negativo", negativo)
             .putInt("tamanho", tamanho)
+            .putString("formato", formato.name)
             .putInt("passos", passos)
             .putFloat("cfg", cfg)
             .putLong("semente", semente)
             .putString("metodo", metodo)
             .putInt("threads", threads)
-            .apply()
+            .putInt("lote", lote)
+            .putBoolean("gpu", usarGpu)
+            .putFloat("forca", forca)
+            .putString("vae", vaeEscolhido?.nome)
+            .putStringSet("codificadores", codificadoresEscolhidos.map { it.nome }.toSet())
+            .putStringSet("loras", lorasEscolhidas.keys.toSet())
+        lorasEscolhidas.forEach { (nome, peso) -> e.putFloat("lora_$nome", peso) }
+        e.apply()
     }
 
     override fun onCleared() {
@@ -348,9 +708,8 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         const val NEGATIVO_PADRAO = "blurry, low quality, deformed, ugly, bad anatomy, watermark, text"
 
-        fun threadsPadrao(): Int {
-            val n = Runtime.getRuntime().availableProcessors()
-            return n.coerceIn(2, 4).let { if (n >= 8) 4 else it }
-        }
+        fun threadsPadrao(): Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+
+        fun gb(bytes: Long): String = String.format(Locale("pt", "BR"), "%.1f GB", bytes / (1024.0 * 1024 * 1024))
     }
 }

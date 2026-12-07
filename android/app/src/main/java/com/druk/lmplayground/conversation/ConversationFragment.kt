@@ -44,6 +44,7 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
@@ -276,6 +277,19 @@ class ConversationFragment : Fragment() {
         }
 
         setContent {
+
+            // "Hórus, cria uma imagem de..." (texto ou voz): abre a tela de imagem.
+            val pedidoImagem by com.druk.lmplayground.imagem.ImagemModo.pedidoPendente.collectAsState()
+            LaunchedEffect(pedidoImagem) {
+                if (pedidoImagem != null) {
+                    kotlinx.coroutines.delay(600) // deixa a resposta aparecer antes
+                    try {
+                        val nav = findNavController()
+                        if (nav.currentDestination?.id != R.id.nav_imagem) nav.navigate(R.id.nav_imagem)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
 
             val messages = viewModel.uiState.messages
             val isGenerating by viewModel.isGenerating.observeAsState()

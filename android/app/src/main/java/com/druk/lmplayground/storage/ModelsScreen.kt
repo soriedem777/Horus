@@ -101,6 +101,8 @@ fun ModelsScreen(
     onCancelMigration: () -> Unit,
     embeddingModel: ModelWithStatus? = null,
     dictationModel: ModelWithStatus? = null,
+    arquivosImagem: List<com.druk.lmplayground.imagem.ModeloImagem> = emptyList(),
+    onApagarArquivoImagem: (com.druk.lmplayground.imagem.ModeloImagem) -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -140,6 +142,8 @@ fun ModelsScreen(
             onCancelMigration = onCancelMigration,
             embeddingModel = embeddingModel,
             dictationModel = dictationModel,
+            arquivosImagem = arquivosImagem,
+            onApagarArquivoImagem = onApagarArquivoImagem,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
@@ -183,6 +187,9 @@ fun ModelsContent(
     // flight (progress + cancel); never offered under Available.
     embeddingModel: ModelWithStatus? = null,
     dictationModel: ModelWithStatus? = null,
+    // Arquivos de imagem do Hórus (Stable Diffusion, VAE, LoRA, ampliadores).
+    arquivosImagem: List<com.druk.lmplayground.imagem.ModeloImagem> = emptyList(),
+    onApagarArquivoImagem: (com.druk.lmplayground.imagem.ModeloImagem) -> Unit = {},
 ) {
     var modelToDelete by remember { mutableStateOf<ModelInfo?>(null) }
     // Vision model awaiting the "with images / text only" download choice.
@@ -371,6 +378,22 @@ fun ModelsContent(
                                 onCancelClick = { onCancelDownload(dictationModel.model) }
                             )
                         }
+                    }
+                }
+
+                if (arquivosImagem.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            text = "Modelos de imagem",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                    }
+                    items(arquivosImagem, key = { "img_" + it.nome }) { arq ->
+                        com.druk.lmplayground.imagem.ArquivoImagemItem(
+                            arquivo = arq,
+                            onApagar = { onApagarArquivoImagem(arq) }
+                        )
                     }
                 }
 

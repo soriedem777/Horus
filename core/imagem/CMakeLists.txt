@@ -43,6 +43,17 @@ if(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a")
     set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16" CACHE STRING "" FORCE)
 endif()
 
+# Placa de vídeo (Vulkan): compilado junto; o app escolhe CPU ou GPU na hora
+# de gerar (opção "backend"), porque alguns celulares travam com Vulkan.
+option(HORUS_SD_VULKAN "Compilar o motor de imagem com Vulkan" OFF)
+if(HORUS_SD_VULKAN)
+    set(SD_VULKAN   ON CACHE BOOL "" FORCE)
+    set(GGML_VULKAN ON CACHE BOOL "" FORCE)
+    if(DEFINED SPIRV_HEADERS_INCLUDE_DIR)
+        include_directories(${SPIRV_HEADERS_INCLUDE_DIR})
+    endif()
+endif()
+
 if(DEFINED HORUS_SDCPP_SOURCE_DIR)
     # Cópia local (ex.: testes no PC sem baixar de novo).
     set(sdcpp_SOURCE_DIR "${HORUS_SDCPP_SOURCE_DIR}")

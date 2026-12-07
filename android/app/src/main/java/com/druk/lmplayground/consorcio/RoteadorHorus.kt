@@ -49,6 +49,9 @@ object RoteadorHorus {
         val t = texto.trim()
         if (t.isEmpty()) return null
 
+        // "Hórus, cria uma imagem de..." abre a tela de imagem.
+        com.druk.lmplayground.imagem.ImagemComando.tratar(t)?.let { return it }
+
         if (BomDia.ehAcordei(t)) return withContext(Dispatchers.IO) { bomDia(c) }
 
         val agEd = withContext(Dispatchers.IO) { try { AgendaEdicaoAndroid.tratar(c.applicationContext, t) } catch (e: Exception) { null } }

@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
@@ -105,6 +106,17 @@ class ModelsFragment : Fragment() {
             val snackbarMessage by viewModel.snackbarMessage.observeAsState()
             val pendingMigration by viewModel.pendingMigration.observeAsState()
             val migrationProgress by viewModel.migrationProgress.observeAsState()
+            // Arquivos de imagem do Hórus: lidos da pasta e atualizados ao apagar.
+            var versaoImagens by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+            val arquivosImagem by androidx.compose.runtime.produceState(
+                initialValue = emptyList<com.druk.lmplayground.imagem.ModeloImagem>(),
+                storageInfo, versaoImagens
+            ) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    try { com.druk.lmplayground.imagem.ModelosImagem.listar(requireContext().applicationContext).todos }
+                    catch (_: Throwable) { emptyList() }
+                }
+            }
 
             val prevDownloadCount = remember { androidx.compose.runtime.mutableIntStateOf(downloadingProgress.size) }
             LaunchedEffect(downloadingProgress.size) {
@@ -123,6 +135,17 @@ class ModelsFragment : Fragment() {
                     pendingMigration = pendingMigration,
                     migrationProgress = migrationProgress,
                     deviceLanguage = viewModel.deviceLanguage,
+                    arquivosImagem = arquivosImagem,
+                    onApagarArquivoImagem = { arq ->
+                        val ok = com.druk.lmplayground.imagem.ModelosImagem.apagar(requireContext(), arq)
+                        Toast.makeText(
+                            requireContext(),
+                            if (ok) "Apaguei ${arq.nome}." else "Não consegui apagar ${arq.nome}.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        versaoImagens++
+                        viewModel.loadStorageInfo()
+                    },
                     onBackClick = { findNavController().popBackStack() },
                     onChangeFolderClick = {
                         try {
