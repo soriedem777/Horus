@@ -25,5 +25,6 @@ dependencyResolutionManagement {
 rootProject.name = "LMPlayground"
 include(":app")
 include(":llamacpp")
+include(":imagem")
 include(":model-harness")
 

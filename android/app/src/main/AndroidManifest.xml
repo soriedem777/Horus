@@ -85,6 +85,13 @@
             android:foregroundServiceType="dataSync"
             android:exported="false" />
 
+        <!-- Motor de imagem (stable-diffusion.cpp) em processo próprio: se
+             faltar memória ou travar, só este processo fecha. -->
+        <service
+            android:name="com.druk.lmplayground.imagem.ImagemService"
+            android:process=":imagem"
+            android:exported="false" />
+
         <!-- AppCompat per-app language: enables automatic storage of the user's language
              preference on pre-Android 13 devices. On Android 13+ the system handles it
              via the android:localeConfig declaration above. -->

@@ -1,0 +1,65 @@
+package com.druk.lmplayground.imagem
+
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.widget.Toast
+import androidx.compose.ui.platform.ComposeView
+import androidx.core.content.FileProvider
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.viewModels
+import androidx.navigation.fragment.findNavController
+import com.druk.lmplayground.theme.PlaygroundTheme
+import java.io.File
+
+/** Tela "Criar imagem" (menu lateral → Imagem). */
+class ImagemFragment : Fragment() {
+
+    private val viewModel: ImagemViewModel by viewModels()
+
+    private val motorDisponivel: Boolean
+        get() = Build.SUPPORTED_64_BIT_ABIS.contains("arm64-v8a")
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View = ComposeView(inflater.context).apply {
+        layoutParams = ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
+        setContent {
+            PlaygroundTheme {
+                ImagemScreen(
+                    vm = viewModel,
+                    motorDisponivel = motorDisponivel,
+                    onVoltar = { findNavController().popBackStack() },
+                    onCompartilhar = { compartilhar(it) },
+                    onAviso = { Toast.makeText(requireContext(), it, Toast.LENGTH_SHORT).show() },
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.procurarModelos()
+    }
+
+    private fun compartilhar(f: File) {
+        val ctx = requireContext()
+        try {
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
+            val envio = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(envio, "Enviar imagem"))
+        } catch (e: Exception) {
+            Toast.makeText(ctx, "Não consegui compartilhar: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+}

@@ -563,6 +563,29 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // Tela "Criar imagem": libera a memória do modelo de conversa enquanto o
+    // modelo de imagem trabalha e, ao sair dela, carrega de novo o mesmo modelo.
+    private var modeloAntesDaImagem: ModelInfo? = null
+
+    init {
+        viewModelScope.launch {
+            com.druk.lmplayground.imagem.ImagemModo.ativo.collect { ativo ->
+                if (ativo) {
+                    if (modeloAntesDaImagem == null) modeloAntesDaImagem = _loadedModel.value
+                    try {
+                        descarregarModeloAgora()
+                    } catch (_: Throwable) { /* segue mesmo assim */ }
+                    com.druk.lmplayground.imagem.ImagemModo.conversaLiberada.value = true
+                } else {
+                    com.druk.lmplayground.imagem.ImagemModo.conversaLiberada.value = false
+                    val anterior = modeloAntesDaImagem
+                    modeloAntesDaImagem = null
+                    if (anterior != null && _loadedModel.value == null) loadModel(anterior)
+                }
+            }
+        }
+    }
+
     // Ao abrir o app, carrega sozinho o último modelo usado (se o arquivo ainda existir).
     init {
         // O que você falar no modo escuta ('Horus, ...') entra no chat como se fosse digitado.
@@ -1441,7 +1464,11 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
     fun getReport(): String? = runtime.getReport()
 
     fun unloadModel() {
-        viewModelScope.launch {
+        viewModelScope.launch { descarregarModeloAgora() }
+    }
+
+    private suspend fun descarregarModeloAgora() {
+        run {
             // Tear down native handles only when something is actually
             // loaded — but always clear the user-visible LiveData state
             // below. The failed-load case (e.g. RAM gate refused) leaves

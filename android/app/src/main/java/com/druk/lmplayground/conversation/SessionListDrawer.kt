@@ -196,6 +196,14 @@ private fun SessionListContent(
                 }) {
                     Text("Agente IA")
                 }
+                TextButton(onClick = {
+                    try {
+                        Navigation.findNavController(agenteView).navigate(R.id.nav_imagem)
+                    } catch (_: Exception) {
+                    }
+                }) {
+                    Text("Imagem")
+                }
                 IconButton(onClick = onSettingsClicked) {
                     Icon(
                         imageVector = Icons.Outlined.Settings,

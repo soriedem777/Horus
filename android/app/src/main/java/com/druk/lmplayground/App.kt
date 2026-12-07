@@ -58,7 +58,7 @@ class App : Application() {
         // App.onCreate runs in *every* process the app spawns. The :llama
         // process only needs to host LlamaService — skip Room, repos, and
         // the inference-client binding (no service to bind from there).
-        if (ProcessUtils.isLlamaProcess()) return
+        if (ProcessUtils.isLlamaProcess() || ProcessUtils.isImagemProcess()) return
 
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
