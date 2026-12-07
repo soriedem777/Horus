@@ -6,6 +6,9 @@ on:
     branches:
       - feat/isis-cerebro-grande
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -71,3 +74,19 @@ jobs:
         path: android/app/build/outputs/apk/debug/*.apk
         if-no-files-found: error
         retention-days: 14
+
+    # Download direto pelo celular, sem .zip e sem precisar entrar na conta:
+    # https://github.com/<dono>/<repo>/releases/tag/horus-ultimo
+    - name: Publicar APK para baixar no celular
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -eu
+        APK="$(ls app/build/outputs/apk/debug/*arm64-v8a*.apk | head -1)"
+        test -f "$APK"
+        cp "$APK" horus-ia-arm64.apk
+        gh release delete horus-ultimo --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+        gh release create horus-ultimo horus-ia-arm64.apk -R "$GITHUB_REPOSITORY" \
+          --target "$GITHUB_SHA" --prerelease \
+          --title "Hórus IA — última versão" \
+          --notes "APK de teste ($(echo "$GITHUB_SHA" | cut -c1-7)). Toque em horus-ia-arm64.apk para baixar e depois instale."
