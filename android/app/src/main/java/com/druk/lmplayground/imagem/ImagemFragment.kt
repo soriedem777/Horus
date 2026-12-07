@@ -26,6 +26,32 @@ class ImagemFragment : Fragment() {
         androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) viewModel.definirFoto(uri) }
 
+    // Qualquer arquivo de modelo do celular (Downloads, cartão SD...). A permissão de leitura fica guardada.
+    private val escolherArquivo = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                requireContext().contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {
+            }
+            viewModel.adicionarArquivo(uri)
+        }
+    }
+
+    // Uma pasta inteira de modelos.
+    private val escolherPasta = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                requireContext().contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {
+            }
+            viewModel.adicionarPasta(uri)
+        }
+    }
+
     // Foto de referência da pessoa: guarda para qual posição era.
     private var posicaoPendente: PosicaoReferencia? = null
     private val escolherReferencia = registerForActivityResult(
@@ -73,6 +99,20 @@ class ImagemFragment : Fragment() {
                             )
                         } catch (e: Exception) {
                             Toast.makeText(requireContext(), "Não consegui abrir as fotos.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onEscolherArquivo = {
+                        try {
+                            escolherArquivo.launch(arrayOf("*/*"))
+                        } catch (e: Exception) {
+                            Toast.makeText(requireContext(), "Não consegui abrir os arquivos.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onAdicionarPasta = {
+                        try {
+                            escolherPasta.launch(null)
+                        } catch (e: Exception) {
+                            Toast.makeText(requireContext(), "Não consegui abrir as pastas.", Toast.LENGTH_SHORT).show()
                         }
                     },
                     onAviso = { Toast.makeText(requireContext(), it, Toast.LENGTH_SHORT).show() },

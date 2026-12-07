@@ -35,6 +35,9 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Image
@@ -101,6 +104,8 @@ fun ImagemScreen(
     onCompartilhar: (File) -> Unit,
     onEscolherFoto: () -> Unit,
     onEscolherReferencia: (PosicaoReferencia) -> Unit,
+    onEscolherArquivo: () -> Unit,
+    onAdicionarPasta: () -> Unit,
     onAviso: (String) -> Unit,
 ) {
     LaunchedEffect(vm.aviso) {
@@ -141,6 +146,7 @@ fun ImagemScreen(
                     Aviso("A geração de imagem precisa de um celular ARM 64 bits. Este aparelho não é compatível.")
                 }
                 SeletorModelo(vm)
+                MeusArquivos(vm, onEscolherArquivo, onAdicionarPasta)
                 CampoPedido(vm)
                 PessoaReferencia(vm, onEscolherReferencia)
                 Realismo(vm)
@@ -258,11 +264,11 @@ private fun SeletorModelo(vm: ImagemViewModel) {
             }
             if (arqs.modelos.isEmpty()) {
                 Text(
-                    if (vm.procurando) "Procurando na pasta de modelos…"
-                    else "Nenhum modelo de imagem na pasta de modelos.\n\n" +
-                        "Baixe do Hugging Face um modelo .gguf ou .safetensors " +
-                        "(ex.: Stable Diffusion 1.5, SD-Turbo, SDXL-Turbo) e coloque na " +
-                        "mesma pasta dos modelos de conversa. Depois toque em ↻.",
+                    if (vm.procurando) "Procurando modelos…"
+                    else "Nenhum modelo de imagem ainda.\n\n" +
+                        "Use \"Meus arquivos de modelo\" logo abaixo: escolha um arquivo que você já baixou " +
+                        "(qualquer pasta ou cartão), adicione uma pasta inteira ou baixe por link. " +
+                        "Vale qualquer modelo de imagem: foto, anime, desenho, pintura…",
                     color = TextoApagado, fontSize = 14.sp
                 )
                 return@Column
@@ -339,6 +345,127 @@ private fun SeletorModelo(vm: ImagemViewModel) {
             }
         }
     }
+}
+
+/** Escolher modelos de qualquer lugar do celular, pastas extras e download por link. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MeusArquivos(vm: ImagemViewModel, onEscolherArquivo: () -> Unit, onAdicionarPasta: () -> Unit) {
+    var gerenciar by remember { mutableStateOf(false) }
+    var dialogoLink by remember { mutableStateOf(false) }
+    if (dialogoLink) DialogoLink(vm) { dialogoLink = false }
+    Cartao {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Rotulo("Meus arquivos de modelo")
+            Explicacao(
+                "Use o modelo de imagem que quiser (anime, foto, desenho, pintura...). Formatos: " +
+                    ModelosImagem.EXTENSOES.joinToString(" ") + ". O Hórus descobre sozinho se é modelo, VAE, " +
+                    "LoRA, codificador ou ampliador, e você pode corrigir."
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                AcaoResultado(Icons.Outlined.Description, "Escolher arquivo") { if (!vm.ocupado) onEscolherArquivo() }
+                AcaoResultado(Icons.Outlined.CreateNewFolder, "Adicionar pasta") { if (!vm.ocupado) onAdicionarPasta() }
+                AcaoResultado(Icons.Outlined.Link, "Baixar por link") { dialogoLink = true }
+            }
+            vm.downloadTexto?.let { t ->
+                Text(t, color = TextoClaro, fontSize = 13.sp)
+                val f = vm.downloadFracao
+                if (f != null) {
+                    LinearProgressIndicator(progress = { f.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(), color = Ciano, trackColor = CianoFraco)
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Ciano, trackColor = CianoFraco)
+                }
+                TextButton(onClick = { vm.cancelarDownload() }) { Text("Cancelar download", color = Vermelho) }
+            }
+            val todos = vm.arquivos.todos
+            TextButton(onClick = { gerenciar = !gerenciar }) {
+                Text(if (gerenciar) "Esconder arquivos" else "Gerenciar arquivos (${todos.size})", color = Ciano)
+            }
+            if (gerenciar) {
+                if (todos.isEmpty()) Explicacao("Nenhum arquivo de imagem encontrado ainda.")
+                todos.forEach { arq -> LinhaArquivo(vm, arq) }
+                val pastas = vm.pastasExtras
+                if (pastas.isNotEmpty()) {
+                    Rotulo("Pastas extras")
+                    pastas.forEach { p ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                android.net.Uri.decode(p).substringAfterLast(':').ifBlank { p },
+                                color = TextoClaro, fontSize = 12.sp, modifier = Modifier.weight(1f),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            TextButton(onClick = { vm.esquecerPasta(p) }) { Text("Tirar", color = Vermelho) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LinhaArquivo(vm: ImagemViewModel, arq: ModeloImagem) {
+    var menu by remember { mutableStateOf(false) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Fundo1)
+            .padding(10.dp)
+    ) {
+        Text(arq.nome, color = TextoClaro, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(
+            "${arq.tipo.rotulo}${if (arq.tipoManual) " (você escolheu)" else ""} · ${tamanhoLegivel(arq.tamanhoBytes)} · ${arq.origem}",
+            color = TextoApagado, fontSize = 11.sp
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                TextButton(onClick = { menu = true }, enabled = !vm.ocupado) { Text("Mudar tipo", color = Ciano, fontSize = 12.sp) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Detectar sozinho") }, onClick = { vm.definirTipo(arq, null); menu = false })
+                    TipoArquivoImagem.entries.forEach { t ->
+                        DropdownMenuItem(text = { Text(t.rotulo) }, onClick = { vm.definirTipo(arq, t); menu = false })
+                    }
+                }
+            }
+            if (arq.avulso) {
+                TextButton(onClick = { vm.esquecer(arq) }, enabled = !vm.ocupado) {
+                    Text("Tirar da lista", color = Vermelho, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DialogoLink(vm: ImagemViewModel, fechar: () -> Unit) {
+    var link by remember { mutableStateOf("") }
+    var nome by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = fechar,
+        title = { Text("Baixar modelo por link") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Cole o link direto do arquivo (no Hugging Face: abra o arquivo e copie o link do botão de download). " +
+                        "Ele vai para a pasta de modelos.",
+                    fontSize = 13.sp
+                )
+                OutlinedTextField(
+                    value = link, onValueChange = { link = it },
+                    label = { Text("Link (https://...)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = nome, onValueChange = { nome = it },
+                    label = { Text("Nome do arquivo (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { vm.baixarPorLink(link, nome); fechar() }, enabled = link.isNotBlank()) { Text("Baixar") }
+        },
+        dismissButton = { TextButton(onClick = fechar) { Text("Cancelar") } },
+    )
 }
 
 @Composable

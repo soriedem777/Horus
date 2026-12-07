@@ -287,6 +287,143 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- arquivos do armazenamento e download por link ----------
+
+    /** Arquivo de modelo escolhido em qualquer lugar do celular (Downloads, cartão...). */
+    fun adicionarArquivo(uri: Uri) {
+        val ctx = getApplication<Application>()
+        val nome = androidx.documentfile.provider.DocumentFile.fromSingleUri(ctx, uri)?.name ?: ""
+        if (nome.isNotEmpty() && !ModelosImagem.extensaoAceita(nome)) {
+            erro = "\"$nome\" não é um formato de modelo que o motor lê. Aceitos: " +
+                ModelosImagem.EXTENSOES.joinToString(", ") + "."
+            return
+        }
+        ModelosImagem.adicionarArquivo(ctx, uri)
+        aviso = "Adicionei $nome. Se o tipo estiver errado, ajuste em \"Gerenciar arquivos\"."
+        procurarModelos()
+    }
+
+    /** Pasta inteira com modelos (todos os arquivos de modelo dela entram na lista). */
+    fun adicionarPasta(uri: Uri) {
+        ModelosImagem.adicionarPasta(getApplication(), uri)
+        aviso = "Pasta adicionada. Procurando modelos nela…"
+        procurarModelos()
+    }
+
+    fun esquecer(m: ModeloImagem) {
+        ModelosImagem.esquecer(getApplication(), m)
+        if (modeloEscolhido?.uri == m.uri) modeloEscolhido = null
+        procurarModelos()
+    }
+
+    fun esquecerPasta(uri: String) {
+        ModelosImagem.esquecerPasta(getApplication(), uri)
+        procurarModelos()
+    }
+
+    val pastasExtras: List<String> get() = ModelosImagem.pastasExternas(getApplication()).toList()
+
+    fun definirTipo(m: ModeloImagem, tipo: TipoArquivoImagem?) {
+        ModelosImagem.definirTipo(getApplication(), m, tipo)
+        procurarModelos()
+    }
+
+    /** Texto do download por link em andamento (null = nenhum). */
+    var downloadTexto by mutableStateOf<String?>(null)
+        private set
+    var downloadFracao by mutableStateOf<Float?>(null)
+        private set
+    private var downloadNome: String? = null
+
+    /**
+     * Baixa um modelo por link direto (Hugging Face, Civitai, etc.) para a
+     * pasta de modelos, com notificação de progresso.
+     */
+    fun baixarPorLink(link: String, nomeDado: String) {
+        val ctx = getApplication<Application>()
+        val pasta = com.druk.lmplayground.storage.StoragePreferences(ctx).modelStorageUri
+            ?: run { erro = "Escolha primeiro a pasta de modelos (Configurações → Modelos)."; return }
+        var url = link.trim()
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            erro = "Cole um link que comece com https://"
+            return
+        }
+        // Página do Hugging Face (/blob/) -> arquivo direto (/resolve/).
+        if ("huggingface.co" in url && "/blob/" in url) url = url.replace("/blob/", "/resolve/")
+        val doLink = try {
+            java.net.URLDecoder.decode(Uri.parse(url).lastPathSegment ?: "", "UTF-8")
+        } catch (_: Throwable) {
+            ""
+        }
+        var nome = nomeDado.trim().ifBlank { doLink }
+        if (!ModelosImagem.extensaoAceita(nome)) {
+            if (nomeDado.isBlank() && doLink.isNotBlank() && "." !in doLink) {
+                nome = "$doLink.safetensors" // ex.: links da Civitai sem nome de arquivo
+            } else if (nomeDado.isNotBlank() && "." !in nomeDado) {
+                nome = nomeDado.trim() + ".safetensors"
+            } else {
+                erro = "Não sei o formato desse arquivo. Escreva o nome com a extensão (ex.: meu-modelo.safetensors ou .gguf)."
+                return
+            }
+        }
+        nome = nome.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        val trabalho = "imagem_download_$nome"
+        val dados = androidx.work.Data.Builder()
+            .putString(com.druk.lmplayground.download.DownloadWorker.KEY_URL, url)
+            .putString(com.druk.lmplayground.download.DownloadWorker.KEY_FILENAME, nome)
+            .putString(com.druk.lmplayground.download.DownloadWorker.KEY_MODEL_NAME, nome)
+            .putString(com.druk.lmplayground.download.DownloadWorker.KEY_STORAGE_URI, pasta.toString())
+            .putString(com.druk.lmplayground.download.DownloadWorker.KEY_WORK_NAME, trabalho)
+            .build()
+        val pedido = androidx.work.OneTimeWorkRequestBuilder<com.druk.lmplayground.download.DownloadWorker>()
+            .setInputData(dados)
+            .setConstraints(
+                androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build()
+            )
+            .addTag(com.druk.lmplayground.download.DownloadWorker.TAG_MODEL_DOWNLOAD)
+            .addTag(nome)
+            .build()
+        val wm = androidx.work.WorkManager.getInstance(ctx)
+        wm.enqueueUniqueWork(trabalho, androidx.work.ExistingWorkPolicy.KEEP, pedido)
+        downloadNome = nome
+        downloadTexto = "Baixando $nome…"
+        downloadFracao = null
+        viewModelScope.launch {
+            wm.getWorkInfosForUniqueWorkFlow(trabalho).collect { lista ->
+                val info = lista.firstOrNull() ?: return@collect
+                when (info.state) {
+                    androidx.work.WorkInfo.State.SUCCEEDED -> {
+                        downloadTexto = null
+                        downloadFracao = null
+                        aviso = "$nome baixado! Já aparece na lista de modelos."
+                        procurarModelos()
+                    }
+                    androidx.work.WorkInfo.State.FAILED, androidx.work.WorkInfo.State.CANCELLED -> {
+                        downloadTexto = null
+                        downloadFracao = null
+                        val motivo = info.outputData.getString(com.druk.lmplayground.download.DownloadWorker.KEY_ERROR)
+                        erro = "O download de $nome não terminou" + (motivo?.let { ": $it" } ?: ".") +
+                            " Alguns sites pedem login (ex.: modelos fechados no Hugging Face ou na Civitai): " +
+                            "nesse caso baixe pelo navegador e use \"Escolher arquivo\"."
+                    }
+                    else -> {
+                        val p = info.progress
+                        val baixado = p.getLong(com.druk.lmplayground.download.DownloadWorker.KEY_BYTES_DOWNLOADED, 0L)
+                        val total = p.getLong(com.druk.lmplayground.download.DownloadWorker.KEY_TOTAL_BYTES, 0L)
+                        downloadFracao = if (total > 0) baixado.toFloat() / total else null
+                        downloadTexto = "Baixando $nome: " + tamanhoLegivel(baixado) +
+                            (if (total > 0) " de " + tamanhoLegivel(total) else "")
+                    }
+                }
+            }
+        }
+    }
+
+    fun cancelarDownload() {
+        val nome = downloadNome ?: return
+        androidx.work.WorkManager.getInstance(getApplication()).cancelUniqueWork("imagem_download_$nome")
+    }
+
     fun escolherModelo(m: ModeloImagem) {
         val mudou = modeloEscolhido?.nome != m.nome
         modeloEscolhido = m

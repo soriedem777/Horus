@@ -2,6 +2,7 @@ package com.druk.lmplayground.imagem
 
 import android.content.Context
 import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
 import com.druk.lmplayground.storage.StorageDocuments
 import com.druk.lmplayground.storage.StoragePreferences
 import java.io.BufferedInputStream
@@ -27,6 +28,12 @@ data class ModeloImagem(
     val tamanhoBytes: Long,
     val uri: Uri,
     val tipo: TipoArquivoImagem = TipoArquivoImagem.COMPLETO,
+    /** De onde veio: pasta de modelos, pasta extra ou arquivo escolhido. */
+    val origem: String = "Pasta de modelos",
+    /** Escolhido sozinho no armazenamento (pode "esquecer"). */
+    val avulso: Boolean = false,
+    /** Tipo definido por você, não pela detecção. */
+    val tipoManual: Boolean = false,
 ) {
     private val baixo get() = nome.lowercase()
 
@@ -95,54 +102,131 @@ object ModelosImagem {
     )
     private val ARQUITETURAS_CODIFICADOR = setOf("t5", "t5encoder", "clip", "clip_l", "clip_g", "umt5")
 
-    private val EXT_PESOS = listOf(".safetensors", ".ckpt", ".pth", ".pt", ".bin")
+    /** Formatos que o motor lê: GGUF, safetensors, checkpoints do PyTorch e ESRGAN. */
+    val EXTENSOES = listOf(".gguf", ".safetensors", ".sft", ".ckpt", ".pth", ".pt", ".bin")
+    private val EXT_PESOS = EXTENSOES - ".gguf"
+
+    // Arquivos e pastas escolhidos fora da pasta de modelos.
+    private const val PREFS_EXTERNOS = "imagem_externos"
+    private const val K_ARQUIVOS = "arquivos"
+    private const val K_PASTAS = "pastas"
+    private const val K_TIPO = "tipo_"
+
+    fun arquivosExternos(c: Context): Set<String> =
+        c.getSharedPreferences(PREFS_EXTERNOS, Context.MODE_PRIVATE).getStringSet(K_ARQUIVOS, emptySet()) ?: emptySet()
+
+    fun pastasExternas(c: Context): Set<String> =
+        c.getSharedPreferences(PREFS_EXTERNOS, Context.MODE_PRIVATE).getStringSet(K_PASTAS, emptySet()) ?: emptySet()
+
+    private fun salvarConjunto(c: Context, chave: String, valores: Set<String>) {
+        c.getSharedPreferences(PREFS_EXTERNOS, Context.MODE_PRIVATE).edit().putStringSet(chave, valores).apply()
+    }
+
+    fun adicionarArquivo(c: Context, uri: Uri) = salvarConjunto(c, K_ARQUIVOS, arquivosExternos(c) + uri.toString())
+    fun adicionarPasta(c: Context, uri: Uri) = salvarConjunto(c, K_PASTAS, pastasExternas(c) + uri.toString())
+
+    /** Tira da lista (não apaga o arquivo). */
+    fun esquecer(c: Context, m: ModeloImagem) {
+        salvarConjunto(c, K_ARQUIVOS, arquivosExternos(c) - m.uri.toString())
+        c.getSharedPreferences(PREFS_EXTERNOS, Context.MODE_PRIVATE).edit().remove(K_TIPO + m.uri).apply()
+    }
+
+    fun esquecerPasta(c: Context, uri: String) = salvarConjunto(c, K_PASTAS, pastasExternas(c) - uri)
+
+    /** Você diz o tipo do arquivo (vale mais que a detecção automática). */
+    fun definirTipo(c: Context, m: ModeloImagem, tipo: TipoArquivoImagem?) {
+        val e = c.getSharedPreferences(PREFS_EXTERNOS, Context.MODE_PRIVATE).edit()
+        if (tipo == null) e.remove(K_TIPO + m.uri) else e.putString(K_TIPO + m.uri, tipo.name)
+        e.apply()
+    }
+
+    private fun tipoEscolhido(c: Context, uri: Uri): TipoArquivoImagem? =
+        c.getSharedPreferences(PREFS_EXTERNOS, Context.MODE_PRIVATE).getString(K_TIPO + uri, null)
+            ?.let { runCatching { TipoArquivoImagem.valueOf(it) }.getOrNull() }
+
+    fun extensaoAceita(nome: String): Boolean = EXTENSOES.any { nome.lowercase().endsWith(it) }
 
     fun listar(context: Context): ArquivosImagem {
-        val prefs = StoragePreferences(context)
-        val tree = prefs.modelStorageUri ?: return ArquivosImagem(emptyList())
-        val pasta = StorageDocuments.fromStorageUri(context, tree) ?: return ArquivosImagem(emptyList())
         val cache = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val achados = mutableListOf<ModeloImagem>()
-        for (f in pasta.listFiles()) {
-            val nome = f.name ?: continue
-            val baixo = nome.lowercase()
+        val achados = linkedMapOf<String, ModeloImagem>()
+
+        fun avaliar(f: DocumentFile, origem: String, avulso: Boolean) {
+            if (f.isDirectory) return
+            val nome = f.name ?: return
+            if (!extensaoAceita(nome)) return
             val tamanho = f.length()
-            if (tamanho < 1L * 1024 * 1024) continue
-            val tipo: TipoArquivoImagem? = when {
-                EXT_PESOS.any { baixo.endsWith(it) } -> tipoPeloNome(baixo, tamanho)
-                baixo.endsWith(".gguf") && baixo.contains("mmproj") ->
-                    // Visão do Qwen2.5-VL, usada pelo Qwen Image Edit.
-                    if ("qwen2.5-vl" in baixo || "qwen2_5_vl" in baixo || "qwen2.5_vl" in baixo || "qwen25vl" in baixo)
-                        TipoArquivoImagem.CODIFICADOR else null
-                baixo.endsWith(".gguf") -> {
-                    val chave = "$nome|$tamanho"
-                    val arq = cache.getString(chave, null) ?: run {
-                        val r = try {
-                            context.contentResolver.openInputStream(f.uri)?.use { arquiteturaGguf(it) }
-                        } catch (_: Throwable) {
-                            null
-                        } ?: GGUF_NAO_IMAGEM
-                        cache.edit().putString(chave, r).apply()
-                        r
-                    }
-                    when {
-                        // Modelos de texto que servem de codificador (FLUX.2 usa Qwen3 ou Mistral; Qwen Image usa Qwen2.5-VL).
-                        arq != GGUF_SEM_ARQ && arq !in ARQUITETURAS_IMAGEM && arq !in ARQUITETURAS_CODIFICADOR &&
-                            ("qwen" in baixo || "mistral" in baixo) && !baixo.contains("embed") &&
-                            !baixo.contains("image") -> TipoArquivoImagem.CODIFICADOR
-                        arq == GGUF_NAO_IMAGEM -> null
-                        arq in ARQUITETURAS_CODIFICADOR -> TipoArquivoImagem.CODIFICADOR
-                        arq == GGUF_SEM_ARQ -> pistaDoNome(baixo) ?: TipoArquivoImagem.COMPLETO
-                        arq in ARQUITETURAS_IMAGEM -> pistaDoNome(baixo)?.takeIf { it != TipoArquivoImagem.COMPLETO }
-                            ?: TipoArquivoImagem.DIFUSAO
-                        else -> null
-                    }
-                }
-                else -> null
+            if (tamanho < 1L * 1024 * 1024) return
+            val escolhido = tipoEscolhido(context, f.uri)
+            val tipo = escolhido ?: classificar(context, f, nome, tamanho, cache) ?: run {
+                // Arquivo que você escolheu de propósito: mostra mesmo sem reconhecer.
+                if (avulso) TipoArquivoImagem.COMPLETO else null
+            } ?: return
+            val chave = "$nome|$tamanho"
+            if (chave !in achados) {
+                achados[chave] = ModeloImagem(nome, tamanho, f.uri, tipo, origem = origem, avulso = avulso,
+                    tipoManual = escolhido != null)
             }
-            if (tipo != null) achados += ModeloImagem(nome, tamanho, f.uri, tipo)
         }
-        return ArquivosImagem(achados.sortedBy { it.nome.lowercase() })
+
+        // 1) Pasta de modelos do Hórus
+        StoragePreferences(context).modelStorageUri?.let { tree ->
+            StorageDocuments.fromStorageUri(context, tree)?.listFiles()?.forEach { avaliar(it, "Pasta de modelos", false) }
+        }
+        // 2) Pastas extras que você adicionou
+        for (p in pastasExternas(context)) {
+            val d = try { DocumentFile.fromTreeUri(context, Uri.parse(p)) } catch (_: Throwable) { null } ?: continue
+            val rotulo = "Pasta: " + (d.name ?: "extra")
+            try { d.listFiles().forEach { avaliar(it, rotulo, false) } } catch (_: Throwable) {}
+        }
+        // 3) Arquivos avulsos escolhidos no armazenamento
+        for (a in arquivosExternos(context)) {
+            val f = try { DocumentFile.fromSingleUri(context, Uri.parse(a)) } catch (_: Throwable) { null } ?: continue
+            if (!f.exists()) continue
+            avaliar(f, "Arquivo escolhido", true)
+        }
+        return ArquivosImagem(achados.values.sortedBy { it.nome.lowercase() })
+    }
+
+    private fun classificar(
+        context: Context,
+        f: DocumentFile,
+        nome: String,
+        tamanho: Long,
+        cache: android.content.SharedPreferences,
+    ): TipoArquivoImagem? {
+        val baixo = nome.lowercase()
+        return when {
+            EXT_PESOS.any { baixo.endsWith(it) } -> tipoPeloNome(baixo, tamanho)
+            baixo.endsWith(".gguf") && baixo.contains("mmproj") ->
+                // Visão do Qwen2.5-VL, usada pelo Qwen Image Edit.
+                if ("qwen2.5-vl" in baixo || "qwen2_5_vl" in baixo || "qwen2.5_vl" in baixo || "qwen25vl" in baixo)
+                    TipoArquivoImagem.CODIFICADOR else null
+            baixo.endsWith(".gguf") -> {
+                val chave = "$nome|$tamanho"
+                val arq = cache.getString(chave, null) ?: run {
+                    val r = try {
+                        context.contentResolver.openInputStream(f.uri)?.use { arquiteturaGguf(it) }
+                    } catch (_: Throwable) {
+                        null
+                    } ?: GGUF_NAO_IMAGEM
+                    cache.edit().putString(chave, r).apply()
+                    r
+                }
+                when {
+                    // Modelos de texto que servem de codificador (FLUX.2 usa Qwen3 ou Mistral; Qwen Image usa Qwen2.5-VL).
+                    arq != GGUF_SEM_ARQ && arq !in ARQUITETURAS_IMAGEM && arq !in ARQUITETURAS_CODIFICADOR &&
+                        ("qwen" in baixo || "mistral" in baixo) && !baixo.contains("embed") &&
+                        !baixo.contains("image") -> TipoArquivoImagem.CODIFICADOR
+                    arq == GGUF_NAO_IMAGEM -> null
+                    arq in ARQUITETURAS_CODIFICADOR -> TipoArquivoImagem.CODIFICADOR
+                    arq == GGUF_SEM_ARQ -> pistaDoNome(baixo) ?: TipoArquivoImagem.COMPLETO
+                    arq in ARQUITETURAS_IMAGEM -> pistaDoNome(baixo)?.takeIf { it != TipoArquivoImagem.COMPLETO }
+                        ?: TipoArquivoImagem.DIFUSAO
+                    else -> null
+                }
+            }
+            else -> null
+        }
     }
 
     private fun pistaDoNome(n: String): TipoArquivoImagem? = when {
