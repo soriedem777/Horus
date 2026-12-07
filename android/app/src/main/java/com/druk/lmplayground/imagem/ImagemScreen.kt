@@ -100,6 +100,7 @@ fun ImagemScreen(
     onVoltar: () -> Unit,
     onCompartilhar: (File) -> Unit,
     onEscolherFoto: () -> Unit,
+    onEscolherReferencia: (PosicaoReferencia) -> Unit,
     onAviso: (String) -> Unit,
 ) {
     LaunchedEffect(vm.aviso) {
@@ -141,6 +142,7 @@ fun ImagemScreen(
                 }
                 SeletorModelo(vm)
                 CampoPedido(vm)
+                PessoaReferencia(vm, onEscolherReferencia)
                 Realismo(vm)
                 FotoPartida(vm, onEscolherFoto)
                 Ajustes(vm)
@@ -470,6 +472,113 @@ private fun Realismo(vm: ImagemViewModel) {
                     "Dicas: descreva luz e lugar (\"luz da janela\", \"fim de tarde\"), use poucas pessoas por imagem, " +
                         "formato retrato para pessoas e evite pedir texto escrito na imagem."
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PessoaReferencia(vm: ImagemViewModel, onEscolher: (PosicaoReferencia) -> Unit) {
+    var verModelos by remember { mutableStateOf(false) }
+    val m = vm.modeloEscolhido
+    Cartao {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Rotulo("Pessoa de referência (manter o mesmo rosto)")
+            Explicacao(
+                "Coloque fotos da pessoa: rosto de frente, os dois perfis, corpo inteiro e meio corpo " +
+                    "(e até 3 extras). Fotos nítidas, boa luz, uma pessoa só por foto."
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PosicaoReferencia.entries.forEach { pos ->
+                    val f = vm.referencias[pos]
+                    val bmp: Bitmap? = remember(f, f?.lastModified()) { f?.let { vm.carregarBitmap(it, maxLado = 200) } }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(92.dp)) {
+                        Box(
+                            Modifier
+                                .size(88.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Fundo1)
+                                .border(1.dp, if (f != null) Ciano else CianoFraco, RoundedCornerShape(12.dp))
+                                .clickable(enabled = !vm.ocupado) { onEscolher(pos) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(), contentDescription = pos.rotulo,
+                                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop
+                                )
+                                Box(
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(2.dp)
+                                        .size(26.dp)
+                                        .clip(RoundedCornerShape(13.dp))
+                                        .background(Color(0xAA000000))
+                                        .clickable(enabled = !vm.ocupado) { vm.removerReferencia(pos) },
+                                    contentAlignment = Alignment.Center
+                                ) { Text("✕", color = TextoClaro, fontSize = 13.sp) }
+                            } else {
+                                Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = pos.rotulo, tint = TextoApagado)
+                            }
+                        }
+                        Text(pos.rotulo, color = TextoClaro, fontSize = 11.sp, maxLines = 2)
+                    }
+                }
+            }
+            if (vm.referencias.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Usar as fotos (manter a mesma pessoa)", color = TextoClaro, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = vm.usarReferencias,
+                        onCheckedChange = { if (!vm.ocupado) vm.usarReferencias = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Fundo1, checkedTrackColor = Ciano)
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(
+                        checked = vm.autorizacaoReferencias,
+                        onCheckedChange = { vm.autorizacaoReferencias = it },
+                        enabled = !vm.ocupado
+                    )
+                    Text(
+                        "As fotos são minhas ou a pessoa autorizou o uso.",
+                        color = TextoClaro, fontSize = 13.sp
+                    )
+                }
+            }
+            if (vm.usarReferencias && vm.referencias.isNotEmpty()) {
+                val liberados = IdentidadeImagem.liberados(vm.prompt)
+                Explicacao(
+                    "Fica igual: rosto, sobrancelhas, cabelo, sorriso, peso e musculatura. Não aparecem alianças, " +
+                        "anéis, brincos, colares, piercings, tatuagens, óculos ou relógio que não estejam nas fotos. " +
+                        "Para mudar algo, escreva no pedido (ex.: \"com cabelo curto\", \"usando um colar\")."
+                )
+                if (liberados.isNotEmpty()) {
+                    Explicacao("Seu pedido libera mudar: ${liberados.joinToString()}.")
+                }
+                when {
+                    m == null -> {}
+                    m.maxReferencias == 0 -> Aviso(
+                        "O modelo escolhido não mantém a pessoa (só redesenha). Use FLUX.2 Klein, Qwen Image Edit ou Kontext.",
+                        cor = Amarelo
+                    )
+                    vm.referencias.size > m.maxReferencias -> Explicacao(
+                        "Este modelo usa até ${m.maxReferencias} foto(s): vou usar as primeiras na ordem (frente, perfis, corpo…)."
+                    )
+                }
+            }
+            TextButton(onClick = { verModelos = !verModelos }) {
+                Text(if (verModelos) "Esconder modelos" else "Modelos que mantêm a pessoa", color = Ciano)
+            }
+            if (verModelos) {
+                MODELOS_IDENTIDADE.forEach { r ->
+                    Column(Modifier.padding(vertical = 2.dp)) {
+                        Text(r.nome, color = TextoClaro, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(r.repo, color = Ciano, fontSize = 12.sp)
+                        Explicacao(r.nota)
+                    }
+                }
             }
         }
     }

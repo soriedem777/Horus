@@ -26,6 +26,16 @@ class ImagemFragment : Fragment() {
         androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) viewModel.definirFoto(uri) }
 
+    // Foto de referência da pessoa: guarda para qual posição era.
+    private var posicaoPendente: PosicaoReferencia? = null
+    private val escolherReferencia = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val pos = posicaoPendente
+        posicaoPendente = null
+        if (uri != null && pos != null) viewModel.definirReferencia(pos, uri)
+    }
+
     private val motorDisponivel: Boolean
         get() = Build.SUPPORTED_64_BIT_ABIS.contains("arm64-v8a")
 
@@ -45,6 +55,18 @@ class ImagemFragment : Fragment() {
                     onEscolherFoto = {
                         try {
                             escolherFoto.launch(
+                                androidx.activity.result.PickVisualMediaRequest(
+                                    androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+                                )
+                            )
+                        } catch (e: Exception) {
+                            Toast.makeText(requireContext(), "Não consegui abrir as fotos.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onEscolherReferencia = { pos ->
+                        posicaoPendente = pos
+                        try {
+                            escolherReferencia.launch(
                                 androidx.activity.result.PickVisualMediaRequest(
                                     androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
                                 )

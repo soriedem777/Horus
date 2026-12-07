@@ -73,6 +73,7 @@ class ImagemService : Service() {
         const val K_ALTURA = "altura"
         const val K_META = "meta"
         const val K_IMAGEM = "imagem"
+        const val K_REFS = "referencias"
 
         const val K_ETAPA = "etapa"
         const val K_FEITO = "feito"
@@ -308,6 +309,35 @@ class ImagemService : Service() {
         return px
     }
 
+    /** Lê as fotos de referência (lado maior até 768) em [n, w, h, px..., ...]. */
+    private fun lerReferencias(caminhos: List<String>): IntArray? {
+        val partes = mutableListOf<IntArray>()
+        for (c in caminhos) {
+            val o = BitmapFactory.decodeFile(c) ?: return null
+            val maior = maxOf(o.width, o.height)
+            val escala = if (maior > 768) 768f / maior else 1f
+            // Múltiplo de 16, como os modelos de edição preferem.
+            val w = ((o.width * escala).toInt() / 16 * 16).coerceAtLeast(16)
+            val h = ((o.height * escala).toInt() / 16 * 16).coerceAtLeast(16)
+            val b = Bitmap.createScaledBitmap(o, w, h, true)
+            val px = IntArray(2 + w * h)
+            px[0] = w
+            px[1] = h
+            b.getPixels(px, 2, w, 0, 0, w, h)
+            if (b !== o) b.recycle()
+            o.recycle()
+            partes += px
+        }
+        val saida = IntArray(1 + partes.sumOf { it.size })
+        saida[0] = partes.size
+        var pos = 1
+        for (p in partes) {
+            System.arraycopy(p, 0, saida, pos, p.size)
+            pos += p.size
+        }
+        return saida
+    }
+
     private fun salvarImagens(px: IntArray, meta: String?): ArrayList<String> {
         val caminhos = ArrayList<String>()
         val n = px[0]
@@ -383,6 +413,12 @@ class ImagemService : Service() {
                 return
             }
 
+            val refs = dados.getStringArrayList(K_REFS)?.takeIf { it.isNotEmpty() }?.let { lerReferencias(it) }
+            if (dados.getStringArrayList(K_REFS)?.isNotEmpty() == true && refs == null) {
+                falhar(resposta, "Não consegui ler as fotos de referência.")
+                return
+            }
+
             rotuloAtual = "Desenhando…"
             val px = SdNative.nativeGenerate(
                 handle,
@@ -393,6 +429,7 @@ class ImagemService : Service() {
                 foto,
                 if (foto != null) largura else 0,
                 if (foto != null) altura else 0,
+                refs,
             )
             if (px == null || px.size < 3) {
                 val erro = SdNative.nativeLastError()

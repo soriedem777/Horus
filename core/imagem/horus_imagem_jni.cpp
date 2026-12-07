@@ -294,7 +294,7 @@ JNIEXPORT jintArray JNICALL
 Java_com_druk_imagem_SdNative_nativeGenerate(JNIEnv* env, jclass, jlong handle, jobjectArray jKeys,
                                              jobjectArray jValues, jobjectArray jLoraPaths,
                                              jfloatArray jLoraMults, jintArray jInitPixels, jint initW,
-                                             jint initH) {
+                                             jint initH, jintArray jRefs) {
     auto* ctx = reinterpret_cast<sd_ctx_t*>(handle);
     if (!ctx) {
         set_error_text("nenhum modelo carregado");
@@ -375,6 +375,42 @@ Java_com_druk_imagem_SdNative_nativeGenerate(JNIEnv* env, jclass, jlong handle, 
             set_error("não consegui usar a foto de partida", st);
             g_stage.store(0);
             return nullptr;
+        }
+    }
+
+    // Fotos de referência (modelos de edição: FLUX.2, Qwen Image Edit, Kontext).
+    // Formato: [n, w1, h1, pixels1..., w2, h2, pixels2...]
+    if (jRefs) {
+        const jsize total = env->GetArrayLength(jRefs);
+        if (total > 1) {
+            jint* buf = env->GetIntArrayElements(jRefs, nullptr);
+            const int n = buf[0];
+            std::vector<sd_tensor_t*> tensores;
+            size_t pos = 1;
+            bool ok = n > 0;
+            for (int i = 0; ok && i < n; ++i) {
+                if (pos + 2 > static_cast<size_t>(total)) { ok = false; break; }
+                const int w = buf[pos], h = buf[pos + 1];
+                if (w <= 0 || h <= 0 || pos + 2 + static_cast<size_t>(w) * h > static_cast<size_t>(total)) { ok = false; break; }
+                sd_tensor_t* t = argb_to_tensor(buf + pos + 2, w, h);
+                if (!t) { ok = false; break; }
+                tensores.push_back(t);
+                pos += 2 + static_cast<size_t>(w) * h;
+            }
+            env->ReleaseIntArrayElements(jRefs, buf, JNI_ABORT);
+            sd_status_t rst = SD_STATUS_INVALID_ARGUMENT;
+            if (ok) rst = sd_opt_set_tensors(opt.opt, "ref_images", tensores.data(), tensores.size());
+            for (auto* t : tensores) sd_tensor_free(t);
+            if (!ok) {
+                set_error_text("fotos de referência inválidas");
+                g_stage.store(0);
+                return nullptr;
+            }
+            if (rst != SD_STATUS_OK) {
+                set_error("não consegui usar as fotos de referência", rst);
+                g_stage.store(0);
+                return nullptr;
+            }
         }
     }
 

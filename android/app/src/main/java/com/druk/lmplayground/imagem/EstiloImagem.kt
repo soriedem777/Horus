@@ -84,6 +84,24 @@ private const val REALISMO_NEGATIVO =
 /** Modelos indicados para foto realista (repositórios do Hugging Face). */
 data class ModeloRecomendado(val nome: String, val repo: String, val nota: String)
 
+/** Modelos de edição que usam fotos de referência e mantêm a mesma pessoa. */
+val MODELOS_IDENTIDADE = listOf(
+    ModeloRecomendado(
+        "FLUX.2 Klein 4B (o mais leve)", "leejet/FLUX.2-klein-4B-GGUF",
+        "Aceita várias fotos de referência. Precisa também do codificador Qwen3 4B (unsloth/Qwen3-4B-GGUF) " +
+            "e do VAE do FLUX.2 (black-forest-labs/FLUX.2-dev, arquivo ae.safetensors). Celular com 8 GB ou mais."
+    ),
+    ModeloRecomendado(
+        "Qwen Image Edit 2511", "unsloth/Qwen-Image-Edit-2511-GGUF",
+        "Muito bom para manter rosto, até 3 fotos. Pesado: precisa do Qwen2.5-VL 7B com o arquivo mmproj " +
+            "(mradermacher/Qwen2.5-VL-7B-Instruct-GGUF) e do VAE (Comfy-Org/Qwen-Image_ComfyUI). Celular com 16 GB."
+    ),
+    ModeloRecomendado(
+        "FLUX.1 Kontext dev", "QuantStack/FLUX.1-Kontext-dev-GGUF",
+        "Só 1 foto (use o rosto de frente). Precisa de clip_l, t5xxl e o ae.safetensors do FLUX.1."
+    ),
+)
+
 val MODELOS_REALISTAS = listOf(
     ModeloRecomendado(
         "Realistic Vision V6.0 (SD 1.5)", "SG161222/Realistic_Vision_V6.0_B1_noVAE",

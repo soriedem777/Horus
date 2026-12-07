@@ -41,6 +41,8 @@ object SdNative {
         fotoPartida: IntArray?,
         larguraFoto: Int,
         alturaFoto: Int,
+        /** Fotos de referência: [n, w1, h1, pixels1..., w2, h2, ...] ou null. */
+        referencias: IntArray?,
     ): IntArray?
 
     /** Amplia com um modelo ESRGAN. Retorna [w, h, pixels...] ou null. */

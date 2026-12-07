@@ -82,6 +82,43 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     var fotoPartida by mutableStateOf<File?>(null)
         private set
 
+    // ---------- pessoa de referência ----------
+    private val pastaRefs = File(app.filesDir, "referencias").apply { mkdirs() }
+    /** Fotos da pessoa, por posição. Ficam guardadas no app até você tirar. */
+    val referencias = androidx.compose.runtime.mutableStateMapOf<PosicaoReferencia, File>().apply {
+        PosicaoReferencia.entries.forEach { p ->
+            val f = File(pastaRefs, p.name.lowercase() + ".jpg")
+            if (f.exists()) put(p, f)
+        }
+    }
+    var usarReferencias by mutableStateOf(prefs.getBoolean("usar_referencias", false))
+    var autorizacaoReferencias by mutableStateOf(prefs.getBoolean("autorizacao_referencias", false))
+
+    fun definirReferencia(pos: PosicaoReferencia, uri: Uri) {
+        viewModelScope.launch {
+            val destino = File(pastaRefs, pos.name.lowercase() + ".jpg")
+            val ok = withContext(Dispatchers.IO) {
+                val tmp = copiarFoto(uri) ?: return@withContext false
+                destino.delete()
+                tmp.renameTo(destino) || run { tmp.copyTo(destino, overwrite = true); tmp.delete(); true }
+            }
+            if (ok) {
+                referencias.remove(pos)
+                referencias[pos] = destino
+                usarReferencias = true
+            } else {
+                erro = "Não consegui abrir essa foto."
+            }
+        }
+    }
+
+    fun removerReferencia(pos: PosicaoReferencia) {
+        referencias.remove(pos)?.delete()
+        if (referencias.isEmpty()) usarReferencias = false
+    }
+
+    private val referenciasAtivas: Boolean get() = usarReferencias && referencias.isNotEmpty()
+
     // ---------- realismo ----------
     var estilo by mutableStateOf(
         runCatching { EstiloImagem.valueOf(prefs.getString("estilo", "LIVRE") ?: "LIVRE") }.getOrDefault(EstiloImagem.LIVRE)
@@ -257,6 +294,31 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         if (!mudou) return
         val n = m.nome.lowercase()
         when {
+            "klein" in n || "flux2" in n || "flux.2" in n || "flux-2" in n -> {
+                val base = "base" in n
+                passos = if (base) 20 else 4
+                cfg = if (base) 4f else 1f
+                metodo = "euler"
+                agenda = ""
+                if (tamanho < 512) tamanho = 512
+                aviso = "FLUX.2: ajustei passos e CFG. Aceita fotos de referência da pessoa."
+            }
+            "qwen" in n && "edit" in n -> {
+                passos = 20
+                cfg = 2.5f
+                metodo = "euler"
+                agenda = ""
+                if (tamanho < 512) tamanho = 512
+                aviso = "Qwen Image Edit: ajustei passos e CFG. Aceita até 3 fotos de referência."
+            }
+            "kontext" in n -> {
+                passos = 20
+                cfg = 1f
+                metodo = "euler"
+                agenda = ""
+                if (tamanho < 512) tamanho = 512
+                aviso = "Kontext: aceita 1 foto de referência (use o rosto de frente)."
+            }
             "flux" in n || "chroma" in n -> {
                 passos = if ("schnell" in n) 4 else 20
                 cfg = 1f
@@ -277,10 +339,32 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Para modelos só de difusão: escolhe sozinho VAE e codificadores se ninguém escolheu. */
     private fun completarPartes() {
-        if (vaeEscolhido == null) vaeEscolhido = arquivos.vaes.firstOrNull()
-        if (codificadoresEscolhidos.isEmpty()) {
-            arquivos.codificadores.groupBy { it.chaveCodificador }.values.forEach { codificadoresEscolhidos += it.first() }
+        val n = modeloEscolhido?.nome?.lowercase() ?: return
+        if (vaeEscolhido == null) {
+            vaeEscolhido = when {
+                "klein" in n || "flux2" in n || "flux.2" in n -> arquivos.vaes.firstOrNull { "flux2" in it.nome.lowercase() || "flux.2" in it.nome.lowercase() }
+                "qwen" in n -> arquivos.vaes.firstOrNull { "qwen" in it.nome.lowercase() }
+                else -> null
+            } ?: arquivos.vaes.firstOrNull()
         }
+        if (codificadoresEscolhidos.isNotEmpty()) return
+        val cods = arquivos.codificadores
+        fun acha(vararg termos: String) = cods.firstOrNull { c -> termos.all { it in c.nome.lowercase() } }
+        val escolhidos = when {
+            "klein" in n && "9b" in n -> listOfNotNull(acha("qwen3", "8b") ?: acha("qwen3"))
+            "klein" in n -> listOfNotNull(acha("qwen3", "4b") ?: acha("qwen3"))
+            "flux2" in n || "flux.2" in n -> listOfNotNull(acha("mistral"))
+            "qwen" in n -> listOfNotNull(
+                cods.firstOrNull { c -> val x = c.nome.lowercase(); "mmproj" !in x && ("2.5-vl" in x || "2_5_vl" in x || "2.5_vl" in x || "25vl" in x) },
+                cods.firstOrNull { it.chaveCodificador == "llm_vision_path" }
+            )
+            else -> listOfNotNull(
+                cods.firstOrNull { it.chaveCodificador == "clip_l_path" },
+                cods.firstOrNull { it.chaveCodificador == "clip_g_path" && ("sd3" in n) },
+                cods.firstOrNull { it.chaveCodificador == "t5xxl_path" },
+            )
+        }
+        codificadoresEscolhidos.addAll(escolhidos)
     }
 
     fun alternarCodificador(m: ModeloImagem) {
@@ -450,6 +534,18 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
                 "(ex.: clip_l e t5xxl para Flux) e o VAE, e escolha em \"Partes do modelo\"."
             return
         }
+        if (referenciasAtivas) {
+            if (m.maxReferencias == 0) {
+                erro = "O modelo \"${m.nome}\" não consegue manter a mesma pessoa: ele só redesenha e muda o rosto. " +
+                    "Para usar as fotos de referência, escolha um modelo de edição: FLUX.2 Klein, Qwen Image Edit " +
+                    "ou FLUX.1 Kontext (veja \"Modelos que mantêm a pessoa\"). Ou desligue \"Usar as fotos\"."
+                return
+            }
+            if (!autorizacaoReferencias) {
+                erro = "Confirme que as fotos são suas ou que a pessoa autorizou, na parte \"Pessoa de referência\"."
+                return
+            }
+        }
         if (!ignorarMemoria) {
             verificarMemoria()?.let { avisoMemoria = it; return }
         }
@@ -474,8 +570,23 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         val genChaves = arrayListOf<String>()
         val genValores = arrayListOf<String>()
         fun gen(k: String, v: String) { genChaves += k; genValores += v }
-        gen("prompt", estilo.aplicarPedido(prompt))
-        gen("negative_prompt", estilo.aplicarNegativo(negativo))
+        val refsUsadas = if (referenciasAtivas) {
+            PosicaoReferencia.entries.mapNotNull { referencias[it]?.takeIf { f -> f.exists() } }.take(m.maxReferencias)
+        } else {
+            emptyList()
+        }
+        if (refsUsadas.isNotEmpty()) {
+            // Mantém rosto, sobrancelhas, cabelo, sorriso, peso e musculatura, e não inventa joias,
+            // a não ser que o próprio pedido fale disso.
+            gen("prompt", IdentidadeImagem.pedidoComIdentidade(estilo.aplicarPedido(prompt), refsUsadas.size))
+            gen("negative_prompt", IdentidadeImagem.negativoComIdentidade(estilo.aplicarNegativo(negativo), prompt))
+        } else {
+            gen("prompt", estilo.aplicarPedido(prompt))
+            gen("negative_prompt", estilo.aplicarNegativo(negativo))
+        }
+        val nomeModelo = m.nome.lowercase()
+        if ("qwen" in nomeModelo && "edit" in nomeModelo) gen("sample.flow_shift", "3")
+        if ("kontext" in nomeModelo) gen("sample.guidance.distilled_guidance", "2.5")
         gen("width", w.toString())
         gen("height", h.toString())
         val sementeUsada = if (semente >= 0) semente else (System.nanoTime() and 0x7fffffffL)
@@ -520,6 +631,7 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
             putStringArrayList(ImagemService.K_LORAS, ArrayList(lorasUsadas.map { it.uri.toString() }))
             putFloatArray(ImagemService.K_PESOS_LORA, lorasUsadas.map { lorasEscolhidas[it.nome] ?: 0.8f }.toFloatArray())
             foto?.let { putString(ImagemService.K_FOTO, it.absolutePath) }
+            if (refsUsadas.isNotEmpty()) putStringArrayList(ImagemService.K_REFS, ArrayList(refsUsadas.map { it.absolutePath }))
             putInt(ImagemService.K_LARGURA, w)
             putInt(ImagemService.K_ALTURA, h)
             putString(ImagemService.K_META, meta.paraJson())
@@ -636,8 +748,9 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
             var ok = false
             try {
                 val original = prompt.trim()
-                val pedidoComEstilo = if (estilo == EstiloImagem.LIVRE) original
+                var pedidoComEstilo = if (estilo == EstiloImagem.LIVRE) original
                     else "$original\nStyle: ${estilo.dicaMelhoria}"
+                if (referenciasAtivas) pedidoComEstilo += "\n" + IdentidadeImagem.notaMelhoria(original)
                 val novo = f(pedidoComEstilo, religar)
                 promptAnterior = original
                 prompt = novo
@@ -768,6 +881,8 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
             .putBoolean("gpu", usarGpu)
             .putFloat("forca", forca)
             .putString("estilo", estilo.name)
+            .putBoolean("usar_referencias", usarReferencias)
+            .putBoolean("autorizacao_referencias", autorizacaoReferencias)
             .putString("agenda", agenda)
             .putBoolean("alta_definicao", altaDefinicao)
             .putFloat("escala_hd", escalaHd)

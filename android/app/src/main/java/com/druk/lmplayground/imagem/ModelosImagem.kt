@@ -37,10 +37,24 @@ data class ModeloImagem(
     /** Para que serve este codificador (chave de opção do stable-diffusion.cpp). */
     val chaveCodificador: String
         get() = when {
+            "mmproj" in baixo -> "llm_vision_path"
             "clip_g" in baixo || "clip-g" in baixo || "clipg" in baixo -> "clip_g_path"
             "clip_l" in baixo || "clip-l" in baixo || "clipl" in baixo -> "clip_l_path"
             "t5" in baixo -> "t5xxl_path"
             else -> "llm_path"
+        }
+
+    /**
+     * Quantas fotos de referência o modelo aceita para manter a mesma pessoa
+     * (0 = não aceita; modelos comuns só redesenham e mudam o rosto).
+     */
+    val maxReferencias: Int
+        get() = when {
+            "kontext" in baixo -> 1
+            "klein" in baixo || "flux2" in baixo || "flux.2" in baixo || "flux-2" in baixo -> 6
+            ("qwen" in baixo && "edit" in baixo) -> 3
+            "edit" in baixo -> 2
+            else -> 0
         }
 
     /** Família provável, para escolher o tamanho padrão. */
@@ -96,7 +110,11 @@ object ModelosImagem {
             if (tamanho < 1L * 1024 * 1024) continue
             val tipo: TipoArquivoImagem? = when {
                 EXT_PESOS.any { baixo.endsWith(it) } -> tipoPeloNome(baixo, tamanho)
-                baixo.endsWith(".gguf") && !baixo.contains("mmproj") -> {
+                baixo.endsWith(".gguf") && baixo.contains("mmproj") ->
+                    // Visão do Qwen2.5-VL, usada pelo Qwen Image Edit.
+                    if ("qwen2.5-vl" in baixo || "qwen2_5_vl" in baixo || "qwen2.5_vl" in baixo || "qwen25vl" in baixo)
+                        TipoArquivoImagem.CODIFICADOR else null
+                baixo.endsWith(".gguf") -> {
                     val chave = "$nome|$tamanho"
                     val arq = cache.getString(chave, null) ?: run {
                         val r = try {
@@ -108,6 +126,10 @@ object ModelosImagem {
                         r
                     }
                     when {
+                        // Modelos de texto que servem de codificador (FLUX.2 usa Qwen3 ou Mistral; Qwen Image usa Qwen2.5-VL).
+                        arq != GGUF_SEM_ARQ && arq !in ARQUITETURAS_IMAGEM && arq !in ARQUITETURAS_CODIFICADOR &&
+                            ("qwen" in baixo || "mistral" in baixo) && !baixo.contains("embed") &&
+                            !baixo.contains("image") -> TipoArquivoImagem.CODIFICADOR
                         arq == GGUF_NAO_IMAGEM -> null
                         arq in ARQUITETURAS_CODIFICADOR -> TipoArquivoImagem.CODIFICADOR
                         arq == GGUF_SEM_ARQ -> pistaDoNome(baixo) ?: TipoArquivoImagem.COMPLETO
@@ -127,10 +149,11 @@ object ModelosImagem {
         "esrgan" in n || "upscal" in n || "ampliad" in n || Regex("""(^|[^0-9])[24]x[_\-.]|x[24]plus""").containsMatchIn(n) ->
             TipoArquivoImagem.AMPLIADOR
         "lora" in n -> TipoArquivoImagem.LORA
-        "vae" in n || n.startsWith("ae.") || "taesd" in n -> TipoArquivoImagem.VAE
+        "vae" in n || n.startsWith("ae.") || "_ae." in n || "-ae." in n || "taesd" in n -> TipoArquivoImagem.VAE
         "clip_l" in n || "clip_g" in n || "clip-l" in n || "clip-g" in n || "t5xxl" in n || "umt5" in n ||
             "text_encoder" in n || "t5-v1" in n || "t5_v1" in n -> TipoArquivoImagem.CODIFICADOR
-        "unet" in n || "flux" in n || "sd3" in n || "sd3.5" in n || "chroma" in n || "diffusion_model" in n ->
+        "unet" in n || "flux" in n || "sd3" in n || "sd3.5" in n || "chroma" in n || "diffusion_model" in n ||
+            "klein" in n || "kontext" in n || "qwen_image" in n || "qwen-image" in n || "z_image" in n || "z-image" in n ->
             TipoArquivoImagem.DIFUSAO
         else -> null
     }
