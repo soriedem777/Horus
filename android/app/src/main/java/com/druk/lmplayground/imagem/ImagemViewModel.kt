@@ -82,6 +82,17 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     var fotoPartida by mutableStateOf<File?>(null)
         private set
 
+    // ---------- realismo ----------
+    var estilo by mutableStateOf(
+        runCatching { EstiloImagem.valueOf(prefs.getString("estilo", "LIVRE") ?: "LIVRE") }.getOrDefault(EstiloImagem.LIVRE)
+    )
+    /** Agenda de ruído ("" = a do modelo). "karras" é a preferida para foto. */
+    var agenda by mutableStateOf(prefs.getString("agenda", "") ?: "")
+    /** Segunda passada em resolução maior (hires fix): mais detalhe fino. */
+    var altaDefinicao by mutableStateOf(prefs.getBoolean("alta_definicao", false))
+    var escalaHd by mutableStateOf(prefs.getFloat("escala_hd", 1.5f))
+    var forcaHd by mutableStateOf(prefs.getFloat("forca_hd", 0.45f))
+
     // BuildConfig direto: não carrega a biblioteca nativa no processo do app.
     val gpuDisponivel: Boolean get() = com.druk.imagem.BuildConfig.COM_VULKAN
 
@@ -285,6 +296,49 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         if (m.nome in lorasEscolhidas) lorasEscolhidas.remove(m.nome) else lorasEscolhidas[m.nome] = 0.8f
     }
 
+    /**
+     * Escolhe o estilo e coloca os ajustes que dão foto mais real para o tipo
+     * de modelo: DPM++ 2M + Karras, CFG mais baixo, mais passos e alta
+     * definição. Modelos rápidos (turbo/lightning/lcm) mantêm poucos passos.
+     */
+    fun escolherEstilo(e: EstiloImagem) {
+        estilo = e
+        if (!e.realista) return
+        val m = modeloEscolhido
+        val n = m?.nome?.lowercase() ?: ""
+        when {
+            m == null -> {}
+            "flux" in n || "chroma" in n -> {
+                // Flux já é realista por natureza; só garante a agenda própria.
+                agenda = ""
+            }
+            m.rapido -> {
+                metodo = if ("lcm" in n) "lcm" else "dpm++2m"
+                agenda = if ("lcm" in n) "" else "karras"
+                passos = 6
+                cfg = if ("lcm" in n) 1.5f else 2f
+            }
+            m.ehGrande -> {
+                metodo = "dpm++2m"
+                agenda = "karras"
+                passos = 30
+                cfg = 4.5f
+                if (tamanho < 768) tamanho = 768
+            }
+            else -> {
+                metodo = "dpm++2m"
+                agenda = "karras"
+                passos = 28
+                cfg = 5f
+                if (tamanho < 512) tamanho = 512
+            }
+        }
+        if (e == EstiloImagem.RETRATO) formato = Formato.RETRATO
+        if (e == EstiloImagem.PAISAGEM) formato = Formato.PAISAGEM
+        aviso = "Estilo ${e.rotulo}: ajustei amostrador, passos e CFG para foto real. " +
+            "Ligue \"Alta definição\" para mais detalhe (demora mais)."
+    }
+
     // ---------- foto de partida ----------
 
     fun definirFoto(uri: Uri) {
@@ -365,7 +419,8 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         val am = getApplication<Application>().getSystemService(ActivityManager::class.java) ?: return null
         val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
         val bytes = arquivosUsados().sumOf { it.tamanhoBytes }
-        val pixels = largura.toLong() * altura * lote
+        val fatorHd = if (altaDefinicao) escalaHd * escalaHd else 1f
+        val pixels = (largura.toLong() * altura * lote * fatorHd).toLong()
         val precisa = (bytes * 1.15).toLong() + 400L * 1024 * 1024 + pixels * 1500L
         val limite = (info.totalMem * 0.70).toLong()
         if (precisa <= limite) return null
@@ -419,8 +474,8 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         val genChaves = arrayListOf<String>()
         val genValores = arrayListOf<String>()
         fun gen(k: String, v: String) { genChaves += k; genValores += v }
-        gen("prompt", prompt.trim())
-        gen("negative_prompt", negativo.trim())
+        gen("prompt", estilo.aplicarPedido(prompt))
+        gen("negative_prompt", estilo.aplicarNegativo(negativo))
         gen("width", w.toString())
         gen("height", h.toString())
         val sementeUsada = if (semente >= 0) semente else (System.nanoTime() and 0x7fffffffL)
@@ -428,8 +483,24 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         gen("sample.steps", passos.toString())
         gen("sample.guidance.txt_cfg", String.format(Locale.US, "%.2f", cfg))
         gen("sample.method", metodo)
+        if (agenda.isNotBlank()) gen("sample.scheduler", agenda)
         if (lote > 1) gen("batch_count", lote.toString())
-        if (w > 640 || h > 640) gen("vae_tiling.enabled", "true")
+        val maiorFinal = maxOf(w, h) * (if (altaDefinicao) escalaHd else 1f)
+        if (maiorFinal > 640f) gen("vae_tiling.enabled", "true")
+        if (altaDefinicao) {
+            gen("hires.enabled", "true")
+            gen("hires.scale", String.format(Locale.US, "%.2f", escalaHd))
+            gen("hires.denoising_strength", String.format(Locale.US, "%.2f", forcaHd))
+            gen("hires.steps", (passos / 2).coerceAtLeast(if (passos <= 8) passos else 8).toString())
+            val amp = ampliadorEscolhido
+            if (amp != null) {
+                // Amplia com o modelo ESRGAN antes de refinar: mais nítido que esticar.
+                gen("hires.upscaler", "model")
+                gen("hires.model_path", amp.uri.toString())
+            } else {
+                gen("hires.upscaler", "latent")
+            }
+        }
         val foto = fotoPartida?.takeIf { it.exists() }
         if (foto != null) gen("strength", String.format(Locale.US, "%.2f", forca))
 
@@ -438,6 +509,7 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
             prompt = prompt.trim(), negativo = negativo.trim(), largura = w, altura = h,
             passos = passos, cfg = cfg, semente = sementeUsada, metodo = metodo, modelo = m.nome,
             forca = if (foto != null) forca else null, loras = lorasUsadas.map { it.nome },
+            estilo = estilo.name, agenda = agenda, altaDefinicao = altaDefinicao,
         )
 
         val pedido = Bundle().apply {
@@ -564,7 +636,9 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
             var ok = false
             try {
                 val original = prompt.trim()
-                val novo = f(original, religar)
+                val pedidoComEstilo = if (estilo == EstiloImagem.LIVRE) original
+                    else "$original\nStyle: ${estilo.dicaMelhoria}"
+                val novo = f(pedidoComEstilo, religar)
                 promptAnterior = original
                 prompt = novo
                 salvarPreferencias()
@@ -637,6 +711,9 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
             else -> Formato.QUADRADO
         }
         arquivos.modelos.firstOrNull { it.nome == meta.modelo }?.let { modeloEscolhido = it }
+        estilo = runCatching { EstiloImagem.valueOf(meta.estilo) }.getOrDefault(EstiloImagem.LIVRE)
+        agenda = meta.agenda
+        altaDefinicao = meta.altaDefinicao
         lorasEscolhidas.clear()
         arquivos.loras.filter { it.nome in meta.loras }.forEach { lorasEscolhidas[it.nome] = 0.8f }
         aviso = "Ajustes de volta. Mude a semente para variar ou toque em Gerar para repetir."
@@ -690,6 +767,11 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
             .putInt("lote", lote)
             .putBoolean("gpu", usarGpu)
             .putFloat("forca", forca)
+            .putString("estilo", estilo.name)
+            .putString("agenda", agenda)
+            .putBoolean("alta_definicao", altaDefinicao)
+            .putFloat("escala_hd", escalaHd)
+            .putFloat("forca_hd", forcaHd)
             .putString("vae", vaeEscolhido?.nome)
             .putStringSet("codificadores", codificadoresEscolhidos.map { it.nome }.toSet())
             .putStringSet("loras", lorasEscolhidas.keys.toSet())

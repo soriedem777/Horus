@@ -141,6 +141,7 @@ fun ImagemScreen(
                 }
                 SeletorModelo(vm)
                 CampoPedido(vm)
+                Realismo(vm)
                 FotoPartida(vm, onEscolherFoto)
                 Ajustes(vm)
                 BotaoGerar(vm, motorDisponivel)
@@ -390,6 +391,90 @@ private fun CampoPedido(vm: ImagemViewModel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Realismo(vm: ImagemViewModel) {
+    var verModelos by remember { mutableStateOf(false) }
+    Cartao {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Rotulo("Estilo")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                EstiloImagem.entries.forEach { e ->
+                    FilterChip(
+                        selected = vm.estilo == e,
+                        onClick = { if (!vm.ocupado) vm.escolherEstilo(e) },
+                        label = { Text(e.rotulo, fontSize = 13.sp) }
+                    )
+                }
+            }
+            if (vm.estilo.realista) {
+                Explicacao(
+                    "Na hora de gerar, o Hórus junta ao pedido termos de fotografia (câmera, lente, luz, textura) " +
+                        "e um prompt negativo contra cara de desenho e pele de plástico."
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Alta definição", color = TextoClaro, fontSize = 14.sp)
+                    Explicacao(
+                        "Desenha e depois refaz em tamanho maior, acrescentando detalhe fino (pele, cabelo, folhas). " +
+                            "Leva mais ou menos o dobro do tempo." +
+                            if (vm.arquivos.ampliadores.isNotEmpty()) " Usa o seu ampliador ESRGAN." else ""
+                    )
+                }
+                Switch(
+                    checked = vm.altaDefinicao,
+                    onCheckedChange = { if (!vm.ocupado) vm.altaDefinicao = it },
+                    colors = SwitchDefaults.colors(checkedThumbColor = Fundo1, checkedTrackColor = Ciano)
+                )
+            }
+            if (vm.altaDefinicao) {
+                val finalW = (vm.largura * vm.escalaHd).roundToInt()
+                val finalH = (vm.altura * vm.escalaHd).roundToInt()
+                Explicacao("Tamanho final: cerca de ${finalW}×${finalH}")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(1.25f, 1.5f, 2f).forEach { e ->
+                        FilterChip(
+                            selected = vm.escalaHd == e,
+                            onClick = { if (!vm.ocupado) vm.escalaHd = e },
+                            label = { Text("${String.format(Locale.US, "%.2f", e).trimEnd('0').trimEnd('.')}×") }
+                        )
+                    }
+                }
+                Text("Força do refinamento: ${(vm.forcaHd * 100).roundToInt()}%", color = TextoClaro, fontSize = 14.sp)
+                Slider(
+                    value = vm.forcaHd,
+                    onValueChange = { vm.forcaHd = (it * 20).roundToInt() / 20f },
+                    valueRange = 0.2f..0.7f,
+                    enabled = !vm.ocupado,
+                    colors = SliderDefaults.colors(thumbColor = Ciano, activeTrackColor = Ciano)
+                )
+                Explicacao("Entre 35% e 50% costuma dar o melhor: acima disso o rosto pode mudar.")
+            }
+            TextButton(onClick = { verModelos = !verModelos }) {
+                Text(if (verModelos) "Esconder modelos recomendados" else "Modelos recomendados para fotos reais", color = Ciano)
+            }
+            if (verModelos) {
+                Explicacao(
+                    "O que mais muda o realismo é o modelo. Procure no Hugging Face (versões .safetensors ou .gguf) " +
+                        "e coloque na pasta de modelos:"
+                )
+                MODELOS_REALISTAS.forEach { r ->
+                    Column(Modifier.padding(vertical = 2.dp)) {
+                        Text(r.nome, color = TextoClaro, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(r.repo, color = Ciano, fontSize = 12.sp)
+                        Explicacao(r.nota)
+                    }
+                }
+                Explicacao(
+                    "Dicas: descreva luz e lugar (\"luz da janela\", \"fim de tarde\"), use poucas pessoas por imagem, " +
+                        "formato retrato para pessoas e evite pedir texto escrito na imagem."
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun FotoPartida(vm: ImagemViewModel, onEscolherFoto: () -> Unit) {
     val foto = vm.fotoPartida
@@ -504,10 +589,23 @@ private fun Ajustes(vm: ImagemViewModel) {
                 )
                 Rotulo("Amostrador")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("euler_a" to "Euler a", "euler" to "Euler", "dpm++2m" to "DPM++ 2M", "lcm" to "LCM").forEach { (id, nome) ->
+                    listOf(
+                        "euler_a" to "Euler a", "euler" to "Euler", "dpm++2m" to "DPM++ 2M",
+                        "dpm++2m_sde" to "DPM++ 2M SDE", "lcm" to "LCM"
+                    ).forEach { (id, nome) ->
                         FilterChip(
                             selected = vm.metodo == id,
                             onClick = { if (!vm.ocupado) vm.metodo = id },
+                            label = { Text(nome, fontSize = 12.sp) }
+                        )
+                    }
+                }
+                Rotulo("Agenda de ruído")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("" to "Do modelo", "karras" to "Karras", "exponential" to "Exponencial", "ays" to "AYS").forEach { (id, nome) ->
+                        FilterChip(
+                            selected = vm.agenda == id,
+                            onClick = { if (!vm.ocupado) vm.agenda = id },
                             label = { Text(nome, fontSize = 12.sp) }
                         )
                     }

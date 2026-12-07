@@ -1566,7 +1566,9 @@ private const val INSTRUCOES_PROMPT_IMAGEM =
     "usually in Brazilian Portuguese. Translate it to English and expand it into ONE prompt: " +
     "main subject, important details, setting, lighting, camera or art style, and a few quality " +
     "words (highly detailed, sharp focus). Keep everything the user asked for and do not add " +
-    "people or text that were not requested. Reply with ONLY the prompt on a single line, " +
+    "people or text that were not requested. If the message ends with a 'Style:' note, follow it. " +
+    "For photographs, write like a photographer: subject, details, setting, light, camera, lens. " +
+    "Reply with ONLY the prompt on a single line, " +
     "comma-separated, at most 60 words, with no quotes and no explanation."
 
 /** Tira pensamento, aspas e rótulos que alguns modelos colocam em volta do prompt. */

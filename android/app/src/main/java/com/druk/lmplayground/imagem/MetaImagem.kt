@@ -21,6 +21,9 @@ data class MetaImagem(
     val forca: Float? = null,
     val loras: List<String> = emptyList(),
     val ampliada: Boolean = false,
+    val estilo: String = "LIVRE",
+    val agenda: String = "",
+    val altaDefinicao: Boolean = false,
 ) {
     fun paraJson(): String = JSONObject().apply {
         put("prompt", prompt)
@@ -35,6 +38,9 @@ data class MetaImagem(
         forca?.let { put("forca", it.toDouble()) }
         put("loras", JSONArray(loras))
         put("ampliada", ampliada)
+        put("estilo", estilo)
+        put("agenda", agenda)
+        put("alta_definicao", altaDefinicao)
     }.toString()
 
     companion object {
@@ -53,6 +59,9 @@ data class MetaImagem(
                 forca = if (o.has("forca")) o.optDouble("forca").toFloat() else null,
                 loras = o.optJSONArray("loras")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList(),
                 ampliada = o.optBoolean("ampliada", false),
+                estilo = o.optString("estilo", "LIVRE"),
+                agenda = o.optString("agenda", ""),
+                altaDefinicao = o.optBoolean("alta_definicao", false),
             )
         } catch (_: Throwable) {
             null

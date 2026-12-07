@@ -370,7 +370,8 @@ class ImagemService : Service() {
             }
 
             val genChaves = dados.getStringArrayList(K_GEN_CHAVES) ?: arrayListOf()
-            val genValores = dados.getStringArrayList(K_GEN_VALORES) ?: arrayListOf()
+            // Valores de arquivo na geração (ex.: ampliador da alta definição) também viram /proc/self/fd/N.
+            val genValores = (dados.getStringArrayList(K_GEN_VALORES) ?: arrayListOf()).map { resolver(it, loraAbertas) }
             val loras = (dados.getStringArrayList(K_LORAS) ?: arrayListOf()).map { resolver(it, loraAbertas) }
             val pesos = dados.getFloatArray(K_PESOS_LORA) ?: FloatArray(loras.size) { 1f }
 
