@@ -68,7 +68,12 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         private set
     val galeria = mutableStateListOf<File>()
 
-    val ocupado: Boolean get() = estado != EstadoGeracao.Parado
+    var melhorando by mutableStateOf(false)
+        private set
+    var promptAnterior by mutableStateOf<String?>(null)
+        private set
+
+    val ocupado: Boolean get() = estado != EstadoGeracao.Parado || melhorando
 
     private var servico: Messenger? = null
     private var ligado = false
@@ -186,6 +191,45 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
                 ligar()
             }
         }
+    }
+
+    /**
+     * Usa o modelo de conversa para traduzir e detalhar o pedido. Se ele foi
+     * desligado para gerar uma imagem, fecha o motor de imagem e religa a
+     * conversa antes (o próximo "Gerar" troca de novo).
+     */
+    fun melhorarPedido() {
+        if (ocupado) return
+        if (prompt.isBlank()) { erro = "Escreva primeiro a sua ideia, em português mesmo."; return }
+        val f = ImagemModo.melhorador
+            ?: run { erro = "Abra esta tela a partir da conversa para usar o modelo de texto."; return }
+        erro = null
+        melhorando = true
+        viewModelScope.launch {
+            val religar = ImagemModo.ativo.value
+            if (religar) {
+                desligar()
+                ImagemModo.ativo.value = false
+            }
+            try {
+                val original = prompt.trim()
+                val novo = f(original, religar)
+                promptAnterior = original
+                prompt = novo
+                salvarPreferencias()
+            } catch (e: IllegalStateException) {
+                erro = e.message
+            } catch (e: Throwable) {
+                erro = "Não consegui melhorar o pedido: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                melhorando = false
+            }
+        }
+    }
+
+    fun desfazerMelhoria() {
+        promptAnterior?.let { prompt = it }
+        promptAnterior = null
     }
 
     fun cancelar() {

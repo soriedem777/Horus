@@ -12,4 +12,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 object ImagemModo {
     val ativo = MutableStateFlow(false)
     val conversaLiberada = MutableStateFlow(false)
+
+    /**
+     * "Melhorar pedido": usa o modelo de conversa para traduzir e detalhar a
+     * ideia do usuário num prompt em inglês. Registrado pela conversa
+     * enquanto ela existe. [esperarRecarga] = true quando o modelo de conversa
+     * acabou de ser religado e ainda está carregando. Lança
+     * IllegalStateException com a mensagem para o usuário em caso de erro.
+     */
+    @Volatile
+    var melhorador: (suspend (texto: String, esperarRecarga: Boolean) -> String)? = null
 }

@@ -51,6 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 
@@ -567,7 +568,46 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
     // modelo de imagem trabalha e, ao sair dela, carrega de novo o mesmo modelo.
     private var modeloAntesDaImagem: ModelInfo? = null
 
+    private val melhoradorDeImagem: suspend (String, Boolean) -> String = { texto, esperar ->
+        melhorarPedidoImagem(texto, esperar)
+    }
+
+    private suspend fun melhorarPedidoImagem(texto: String, esperarRecarga: Boolean): String {
+        if (runtime.model == null && esperarRecarga) {
+            withTimeoutOrNull(120_000) {
+                while (runtime.model == null) kotlinx.coroutines.delay(300)
+            }
+        }
+        val m = runtime.model
+            ?: throw IllegalStateException("Nenhum modelo de conversa carregado. Escolha um na conversa e volte aqui.")
+        if (_isGenerating.value == true) {
+            throw IllegalStateException("A conversa ainda está respondendo. Espere terminar e tente de novo.")
+        }
+        return withContext(Dispatchers.IO) {
+            val s = try {
+                m.createSession(2048, 0.4f, 0.9f, 1.1f, 40, 0.05f, -1, 0, INSTRUCOES_PROMPT_IMAGEM)
+            } catch (_: Throwable) {
+                null
+            } ?: throw IllegalStateException("O modelo de conversa não conseguiu abrir uma sessão nova.")
+            try {
+                s.addMessage(texto, false)
+                var ultimo = ""
+                withTimeoutOrNull(120_000) {
+                    s.generateAll(object : com.druk.llamacpp.LlamaGenerationCallback {
+                        override fun onFullResponse(response: String) { ultimo = response }
+                    })
+                }
+                limparPromptImagem(ultimo).ifBlank {
+                    throw IllegalStateException("O modelo de conversa não respondeu. Tente de novo.")
+                }
+            } finally {
+                try { s.destroy() } catch (_: Throwable) {}
+            }
+        }
+    }
+
     init {
+        com.druk.lmplayground.imagem.ImagemModo.melhorador = melhoradorDeImagem
         viewModelScope.launch {
             com.druk.lmplayground.imagem.ImagemModo.ativo.collect { ativo ->
                 if (ativo) {
@@ -657,6 +697,9 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        if (com.druk.lmplayground.imagem.ImagemModo.melhorador === melhoradorDeImagem) {
+            com.druk.lmplayground.imagem.ImagemModo.melhorador = null
+        }
         stopObservingEmbeddingDownload()
         runtime.shutdown()
         super.onCleared()
@@ -1516,4 +1559,23 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
         val totalRam: String,
     )
 
+}
+
+private const val INSTRUCOES_PROMPT_IMAGEM =
+    "You write prompts for the Stable Diffusion image generator. The user describes an idea, " +
+    "usually in Brazilian Portuguese. Translate it to English and expand it into ONE prompt: " +
+    "main subject, important details, setting, lighting, camera or art style, and a few quality " +
+    "words (highly detailed, sharp focus). Keep everything the user asked for and do not add " +
+    "people or text that were not requested. Reply with ONLY the prompt on a single line, " +
+    "comma-separated, at most 60 words, with no quotes and no explanation."
+
+/** Tira pensamento, aspas e rótulos que alguns modelos colocam em volta do prompt. */
+internal fun limparPromptImagem(bruto: String): String {
+    var t = bruto.replace(Regex("(?s)<think>.*?</think>"), "")
+    t = t.replace(Regex("(?s)<think>.*"), "")
+    val linha = t.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return ""
+    return linha
+        .replace(Regex("^(?i)(prompt|english prompt|positive prompt)\\s*:\\s*"), "")
+        .trim('"', '\'', '`', '*', ' ')
+        .take(600)
 }

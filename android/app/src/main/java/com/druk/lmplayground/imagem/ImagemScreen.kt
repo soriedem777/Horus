@@ -253,11 +253,29 @@ private fun CampoPedido(vm: ImagemViewModel) {
                 enabled = !vm.ocupado,
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 3,
-                placeholder = { Text("a golden falcon flying over mountains at sunset, detailed", color = TextoApagado) },
+                placeholder = { Text("ex.: um falcão dourado voando sobre montanhas ao pôr do sol", color = TextoApagado) },
                 colors = campoCores()
             )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(
+                    onClick = { vm.melhorarPedido() },
+                    enabled = !vm.ocupado,
+                    border = BorderStroke(1.dp, CianoFraco)
+                ) {
+                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = Ciano, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (vm.melhorando) "Melhorando…" else "Melhorar pedido", color = TextoClaro)
+                }
+                if (vm.promptAnterior != null && !vm.ocupado) {
+                    TextButton(onClick = { vm.desfazerMelhoria() }) { Text("Desfazer", color = Ciano) }
+                }
+            }
+            if (vm.melhorando) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Ciano, trackColor = CianoFraco)
+            }
             Text(
-                "Dica: os modelos de imagem entendem melhor pedidos em inglês.",
+                "Escreva em português: \"Melhorar pedido\" usa o modelo de conversa para traduzir " +
+                    "e detalhar em inglês, que é o que os modelos de imagem entendem melhor.",
                 color = TextoApagado, fontSize = 12.sp
             )
         }
@@ -348,7 +366,7 @@ private fun BotaoGerar(vm: ImagemViewModel, motorDisponivel: Boolean) {
     if (e == EstadoGeracao.Parado) {
         Button(
             onClick = { vm.gerar() },
-            enabled = motorDisponivel && vm.modeloEscolhido != null,
+            enabled = motorDisponivel && vm.modeloEscolhido != null && !vm.melhorando,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(54.dp),
