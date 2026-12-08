@@ -450,30 +450,68 @@ private fun LinhaArquivo(vm: ImagemViewModel, arq: ModeloImagem) {
 private fun DialogoLink(vm: ImagemViewModel, fechar: () -> Unit) {
     var link by remember { mutableStateOf("") }
     var nome by remember { mutableStateOf("") }
+    val fecharTudo = { vm.limparBuscaRepo(); fechar() }
+    val deArquivo = link.isNotBlank() && vm.ehLinkDeArquivo(link)
     AlertDialog(
-        onDismissRequest = fechar,
-        title = { Text("Baixar modelo por link") },
+        onDismissRequest = fecharTudo,
+        title = { Text("Baixar modelo") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text(
-                    "Cole o link direto do arquivo (no Hugging Face: abra o arquivo e copie o link do botão de download). " +
-                        "Ele vai para a pasta de modelos.",
+                    "Cole o link da PÁGINA do modelo no Hugging Face (ex.: huggingface.co/dono/modelo) e toque em " +
+                        "\"Procurar\": o Hórus mostra os arquivos completos para você escolher. " +
+                        "Também aceita o link direto de um arquivo.",
                     fontSize = 13.sp
                 )
                 OutlinedTextField(
-                    value = link, onValueChange = { link = it },
+                    value = link, onValueChange = { link = it; vm.limparBuscaRepo() },
                     label = { Text("Link (https://...)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = nome, onValueChange = { nome = it },
-                    label = { Text("Nome do arquivo (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
-                )
+                if (deArquivo) {
+                    OutlinedTextField(
+                        value = nome, onValueChange = { nome = it },
+                        label = { Text("Nome do arquivo (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (vm.procurandoRepo) {
+                    Text("Procurando arquivos completos…", fontSize = 13.sp)
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                vm.erroRepo?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.error) }
+                vm.arquivosRepo?.takeIf { it.isNotEmpty() }?.let { lista ->
+                    Text("Toque no arquivo para baixar:", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    lista.forEach { a ->
+                        OutlinedButton(
+                            onClick = { vm.baixarPorLink(a.url, a.nome); fecharTudo() },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(a.nome, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    tamanhoLegivel(a.tamanho) + (a.aviso?.let { " · $it" } ?: ""),
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = { vm.baixarPorLink(link, nome); fechar() }, enabled = link.isNotBlank()) { Text("Baixar") }
+            if (deArquivo) {
+                TextButton(onClick = { vm.baixarPorLink(link, nome); fecharTudo() }) { Text("Baixar") }
+            } else {
+                TextButton(
+                    onClick = { vm.procurarNoRepo(link) },
+                    enabled = link.isNotBlank() && !vm.procurandoRepo
+                ) { Text("Procurar") }
+            }
         },
-        dismissButton = { TextButton(onClick = fechar) { Text("Cancelar") } },
+        dismissButton = { TextButton(onClick = fecharTudo) { Text("Fechar") } },
     )
 }
 

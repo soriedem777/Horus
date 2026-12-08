@@ -468,6 +468,106 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- procurar o arquivo completo numa página do Hugging Face ----------
+
+    /** Arquivo completo encontrado na página de um modelo. */
+    data class ArquivoRepo(val nome: String, val tamanho: Long, val url: String, val aviso: String?)
+
+    var procurandoRepo by mutableStateOf(false)
+        private set
+    var arquivosRepo by mutableStateOf<List<ArquivoRepo>?>(null)
+        private set
+    var erroRepo by mutableStateOf<String?>(null)
+        private set
+
+    /** "owner/nome" a partir de um link de página do Hugging Face (ou do próprio "owner/nome"). */
+    private fun repoDoLink(link: String): String? {
+        var t = link.trim().substringBefore('?').removeSuffix("/")
+        t = t.removePrefix("https://").removePrefix("http://").removePrefix("www.")
+        t = t.removePrefix("huggingface.co/").removePrefix("hf.co/")
+        val partes = t.split('/').filter { it.isNotBlank() }
+        if (partes.size < 2) return null
+        if (partes[0] in setOf("datasets", "spaces")) return null
+        if (partes[0].startsWith("http")) return null
+        return partes[0] + "/" + partes[1]
+    }
+
+    /** O link é de um arquivo (para baixar direto) ou de uma página de modelo? */
+    fun ehLinkDeArquivo(link: String): Boolean {
+        val l = link.lowercase().substringBefore('?')
+        return "/resolve/" in l || "/blob/" in l || ModelosImagem.extensaoAceita(l)
+    }
+
+    /**
+     * Lista os arquivos completos (um arquivo só, na raiz) da página do modelo.
+     * Os pedaços dentro das pastas unet, vae, text_encoder ficam de fora.
+     */
+    fun procurarNoRepo(link: String) {
+        val repo = repoDoLink(link) ?: run {
+            erroRepo = "Não entendi o link. Cole o endereço da página do modelo, ex.: huggingface.co/dono/modelo"
+            return
+        }
+        procurandoRepo = true
+        erroRepo = null
+        arquivosRepo = null
+        viewModelScope.launch {
+            val resultado = withContext(Dispatchers.IO) {
+                try {
+                    val url = java.net.URL("https://huggingface.co/api/models/$repo/tree/main")
+                    val con = url.openConnection() as java.net.HttpURLConnection
+                    con.connectTimeout = 15000
+                    con.readTimeout = 20000
+                    con.setRequestProperty("User-Agent", "HorusIA")
+                    val codigo = con.responseCode
+                    if (codigo == 401 || codigo == 403) {
+                        return@withContext Result.failure<List<ArquivoRepo>>(IllegalStateException(
+                            "Esse modelo pede login no Hugging Face. Baixe pelo navegador e use \"Escolher arquivo\"."))
+                    }
+                    if (codigo == 404) {
+                        return@withContext Result.failure<List<ArquivoRepo>>(IllegalStateException("Não achei o modelo \"$repo\"."))
+                    }
+                    val texto = con.inputStream.bufferedReader().use { it.readText() }
+                    val arr = org.json.JSONArray(texto)
+                    val lista = mutableListOf<ArquivoRepo>()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        if (o.optString("type") != "file") continue
+                        val caminho = o.optString("path")
+                        if ('/' in caminho) continue
+                        if (!ModelosImagem.extensaoAceita(caminho)) continue
+                        val tamanho = o.optJSONObject("lfs")?.optLong("size") ?: o.optLong("size")
+                        if (tamanho < 50L * 1024 * 1024) continue
+                        val baixo = caminho.lowercase()
+                        val aviso = when {
+                            ModelosImagem.explicacaoPedaco(caminho) != null -> "pedaço, não serve sozinho"
+                            "inpaint" in baixo -> "versão para editar partes da foto (não é a comum)"
+                            "fp32" in baixo -> "versão pesada (fp32); prefira a fp16 se houver"
+                            else -> null
+                        }
+                        lista += ArquivoRepo(caminho, tamanho, "https://huggingface.co/$repo/resolve/main/" +
+                            caminho.split('/').joinToString("/") { Uri.encode(it) }, aviso)
+                    }
+                    Result.success(lista.sortedWith(compareBy<ArquivoRepo> { it.aviso != null }.thenBy { it.tamanho }))
+                } catch (t: Throwable) {
+                    Result.failure(IllegalStateException("Não consegui consultar o Hugging Face: ${t.message ?: t.javaClass.simpleName}"))
+                }
+            }
+            procurandoRepo = false
+            resultado.onSuccess { l ->
+                arquivosRepo = l
+                if (l.isEmpty()) {
+                    erroRepo = "Essa página não tem um arquivo completo, só as peças em pastas. " +
+                        "Procure no Hugging Face uma versão \"single file\", \"safetensors\" ou GGUF desse modelo."
+                }
+            }.onFailure { erroRepo = it.message }
+        }
+    }
+
+    fun limparBuscaRepo() {
+        arquivosRepo = null
+        erroRepo = null
+    }
+
     fun cancelarDownload() {
         val nome = downloadNome ?: return
         androidx.work.WorkManager.getInstance(getApplication()).cancelUniqueWork("imagem_download_$nome")
