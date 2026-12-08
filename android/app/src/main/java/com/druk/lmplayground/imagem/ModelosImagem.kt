@@ -215,8 +215,7 @@ object ModelosImagem {
                 when {
                     // Modelos de texto que servem de codificador (FLUX.2 usa Qwen3 ou Mistral; Qwen Image usa Qwen2.5-VL).
                     arq != GGUF_SEM_ARQ && arq !in ARQUITETURAS_IMAGEM && arq !in ARQUITETURAS_CODIFICADOR &&
-                        ("qwen" in baixo || "mistral" in baixo) && !baixo.contains("embed") &&
-                        !baixo.contains("image") -> TipoArquivoImagem.CODIFICADOR
+                        ehCodificadorDeTexto(baixo) -> TipoArquivoImagem.CODIFICADOR
                     arq == GGUF_NAO_IMAGEM -> null
                     arq in ARQUITETURAS_CODIFICADOR -> TipoArquivoImagem.CODIFICADOR
                     arq == GGUF_SEM_ARQ -> pistaDoNome(baixo) ?: TipoArquivoImagem.COMPLETO
@@ -228,6 +227,18 @@ object ModelosImagem {
             else -> null
         }
     }
+
+    /**
+     * Só os modelos de texto que os geradores de imagem usam como codificador:
+     * Qwen3 4B/8B (FLUX.2 Klein), Qwen2.5-VL (Qwen Image) e Mistral Small
+     * (FLUX.2 dev). Outros modelos de conversa (ex.: Qwen3 0.6B) ficam de fora.
+     */
+    private fun ehCodificadorDeTexto(n: String): Boolean =
+        !n.contains("embed") && !n.contains("image") && (
+            Regex("""qwen3.*?(^|[^0-9.])(4b|8b)""").containsMatchIn(n) ||
+                Regex("""qwen2[._-]?5[._-]?vl""").containsMatchIn(n) ||
+                "mistral-small" in n || "mistral_small" in n
+            )
 
     private fun pistaDoNome(n: String): TipoArquivoImagem? = when {
         "esrgan" in n || "upscal" in n || "ampliad" in n || Regex("""(^|[^0-9])[24]x[_\-.]|x[24]plus""").containsMatchIn(n) ->

@@ -260,12 +260,10 @@ Java_com_druk_imagem_SdNative_nativeCreate(JNIEnv* env, jclass, jobjectArray jKe
         g_stage.store(0);
         return 0;
     }
-    if (!sd_ctx_supports_image_generation(ctx)) {
-        set_error_text("o arquivo não foi reconhecido como modelo de imagem (está completo? faltam partes?)");
-        sd_ctx_free(ctx);
-        g_stage.store(0);
-        return 0;
-    }
+    // Não checa sd_ctx_supports_image_generation aqui: o motor só lê o
+    // arquivo de verdade na primeira geração, então antes disso ele ainda
+    // não sabe o tipo do modelo e responderia "não" para qualquer arquivo.
+    // Se o arquivo não servir, o erro aparece na hora de gerar.
     sd_progress_options_t popts{};
     popts.console_progress = false;
     popts.preview.mode = "proj";
