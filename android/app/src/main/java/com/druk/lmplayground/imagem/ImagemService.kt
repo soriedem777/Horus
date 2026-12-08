@@ -87,6 +87,10 @@ class ImagemService : Service() {
 
         fun pastaImagens(ctx: Context): File =
             File(ctx.filesDir, "imagens").apply { mkdirs() }
+
+        /** Cópias internas dos modelos que o motor não consegue abrir direto. */
+        fun pastaCopias(ctx: Context): File =
+            File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "modelos_imagem").apply { mkdirs() }
     }
 
     private lateinit var trabalho: HandlerThread
@@ -255,12 +259,105 @@ class ImagemService : Service() {
     }
 
     /** content:// e file:// viram /proc/self/fd/N (o arquivo fica aberto). */
+    /** Para onde vai o andamento da cópia (a tela que pediu o trabalho atual). */
+    @Volatile private var respostaAtual: Messenger? = null
+
+    /**
+     * Arquivos (content:// ou file://) viram um caminho que o motor consegue
+     * abrir sozinho. O motor reabre o arquivo pelo caminho, e o Android não
+     * deixa reabrir por /proc/self/fd/N um arquivo das pastas públicas
+     * (Download, cartão...). Então: se reabrir funcionar, usa direto; se não,
+     * faz uma cópia na área do app (só na primeira vez) e usa a cópia.
+     */
     private fun resolver(valor: String, guardar: MutableList<ParcelFileDescriptor>): String {
         if (!valor.startsWith("content://") && !valor.startsWith("file://")) return valor
-        val pfd = contentResolver.openFileDescriptor(Uri.parse(valor), "r")
+        val uri = Uri.parse(valor)
+        if (uri.scheme == "file") {
+            val f = File(uri.path ?: "")
+            if (f.canRead()) return f.absolutePath
+        }
+        val pfd = contentResolver.openFileDescriptor(uri, "r")
             ?: throw IllegalStateException("Não consegui abrir um dos arquivos escolhidos.")
-        guardar += pfd
-        return "/proc/self/fd/${pfd.fd}"
+        val atalho = "/proc/self/fd/${pfd.fd}"
+        val reabre = try {
+            java.io.FileInputStream(atalho).use { it.read() }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+        if (reabre) {
+            guardar += pfd
+            return atalho
+        }
+        try {
+            return copiaInterna(uri, pfd)
+        } finally {
+            try { pfd.close() } catch (_: Throwable) {}
+        }
+    }
+
+    private fun nomeDoArquivo(uri: Uri): String {
+        var nome: String? = null
+        try {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) nome = c.getString(0)
+            }
+        } catch (_: Throwable) {}
+        return (nome ?: uri.lastPathSegment ?: "modelo").substringAfterLast('/')
+    }
+
+    private fun copiaInterna(uri: Uri, pfd: ParcelFileDescriptor): String {
+        val pasta = pastaCopias(this)
+        val tamanho = pfd.statSize
+        val nome = nomeDoArquivo(uri).replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val destino = File(pasta, "${tamanho}_$nome")
+        if (destino.exists() && destino.length() == tamanho) return destino.absolutePath
+
+        val livre = android.os.StatFs(pasta.absolutePath).availableBytes
+        if (tamanho > 0 && livre < tamanho + 200L * 1024 * 1024) {
+            throw IllegalStateException(
+                "Falta espaço para preparar o modelo: precisa de ${ImagemViewModel.gb(tamanho)} livres " +
+                    "e há ${ImagemViewModel.gb(livre)}."
+            )
+        }
+        val parcial = File(pasta, destino.name + ".parcial")
+        parcial.delete()
+        val resposta = respostaAtual
+        java.io.FileInputStream(pfd.fileDescriptor).use { entrada ->
+            entrada.channel.position(0)
+            parcial.outputStream().use { saida ->
+                val buf = ByteArray(4 * 1024 * 1024)
+                var copiado = 0L
+                var ultimoAviso = 0L
+                while (true) {
+                    val n = entrada.read(buf)
+                    if (n < 0) break
+                    saida.write(buf, 0, n)
+                    copiado += n
+                    val agora = System.currentTimeMillis()
+                    if (agora - ultimoAviso > 400) {
+                        ultimoAviso = agora
+                        responder(resposta, MSG_PROGRESSO, Bundle().apply {
+                            putInt(K_ETAPA, 5)
+                            putLong(K_FEITO, copiado)
+                            putLong(K_TOTAL, tamanho)
+                        })
+                        atualizarNotificacao("Preparando o modelo (só na primeira vez)…",
+                            (copiado / (1024 * 1024)).toInt(), (tamanho / (1024 * 1024)).toInt())
+                    }
+                }
+            }
+        }
+        if (tamanho > 0 && parcial.length() != tamanho) {
+            parcial.delete()
+            throw IllegalStateException("A cópia do modelo ficou incompleta. Tente de novo.")
+        }
+        destino.delete()
+        if (!parcial.renameTo(destino)) {
+            parcial.delete()
+            throw IllegalStateException("Não consegui preparar o modelo.")
+        }
+        return destino.absolutePath
     }
 
     private fun relogio(resposta: Messenger?, rotulo: () -> String): Runnable = object : Runnable {
@@ -365,6 +462,7 @@ class ImagemService : Service() {
     // ---------- gerar ----------
 
     private fun gerar(dados: Bundle, resposta: Messenger?) {
+        respostaAtual = resposta
         val inicio = System.currentTimeMillis()
         var rotuloAtual = "Preparando…"
         val tique = relogio(resposta) { rotuloAtual }
@@ -459,6 +557,7 @@ class ImagemService : Service() {
     // ---------- ampliar ----------
 
     private fun ampliar(dados: Bundle, resposta: Messenger?) {
+        respostaAtual = resposta
         val inicio = System.currentTimeMillis()
         val tique = relogio(resposta) { "Ampliando…" }
         val arquivos = mutableListOf<ParcelFileDescriptor>()

@@ -43,6 +43,8 @@ sealed interface EstadoGeracao {
     data class Gerando(val passo: Long, val total: Long, val imagem: Int, val lote: Int) : EstadoGeracao
     data object Finalizando : EstadoGeracao
     data class Ampliando(val feito: Long, val total: Long) : EstadoGeracao
+    /** Copiando o modelo para a área do app (só na primeira vez). */
+    data class Copiando(val feito: Long, val total: Long) : EstadoGeracao
 }
 
 enum class Formato(val rotulo: String) { QUADRADO("Quadrado"), RETRATO("Retrato"), PAISAGEM("Paisagem") }
@@ -179,6 +181,7 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
                         2 -> EstadoGeracao.Gerando(feito, total, d.getInt(ImagemService.K_INDICE, 1), d.getInt(ImagemService.K_LOTE, 1))
                         3 -> EstadoGeracao.Finalizando
                         4 -> EstadoGeracao.Ampliando(feito, total)
+                        5 -> EstadoGeracao.Copiando(feito, total)
                         else -> estado
                     }
                 }
@@ -198,6 +201,7 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
                     val qtd = if (novos.size > 1) "${novos.size} imagens prontas" else "Pronta"
                     infoResultado = "$qtd em ${d.getLong(ImagemService.K_SEGUNDOS)} s"
                     carregarGaleria()
+                    atualizarCopias()
                 }
                 ImagemService.MSG_ERRO -> {
                     estado = EstadoGeracao.Parado
@@ -234,6 +238,7 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     init {
         procurarModelos()
         carregarGaleria()
+        atualizarCopias()
         // Pedido vindo da conversa ou da voz.
         viewModelScope.launch {
             ImagemModo.pedidoPendente.collect { pedido ->
@@ -319,6 +324,31 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     fun esquecerPasta(uri: String) {
         ModelosImagem.esquecerPasta(getApplication(), uri)
         procurarModelos()
+    }
+
+    /** Espaço usado pelas cópias internas dos modelos. */
+    var bytesCopias by mutableStateOf(0L)
+        private set
+
+    fun atualizarCopias() {
+        viewModelScope.launch {
+            bytesCopias = withContext(Dispatchers.IO) {
+                ImagemService.pastaCopias(getApplication()).listFiles()?.sumOf { it.length() } ?: 0L
+            }
+        }
+    }
+
+    /** Apaga as cópias internas (na próxima geração elas são feitas de novo, se precisar). */
+    fun limparCopias() {
+        if (ocupado) return
+        desligar()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                ImagemService.pastaCopias(getApplication()).listFiles()?.forEach { it.delete() }
+            }
+            aviso = "Cópias internas apagadas."
+            atualizarCopias()
+        }
     }
 
     val pastasExtras: List<String> get() = ModelosImagem.pastasExternas(getApplication()).toList()

@@ -384,6 +384,15 @@ private fun MeusArquivos(vm: ImagemViewModel, onEscolherArquivo: () -> Unit, onA
             if (gerenciar) {
                 if (todos.isEmpty()) Explicacao("Nenhum arquivo de imagem encontrado ainda.")
                 todos.forEach { arq -> LinhaArquivo(vm, arq) }
+                if (vm.bytesCopias > 0) {
+                    Explicacao(
+                        "Cópias internas: ${tamanhoLegivel(vm.bytesCopias)}. O Android não deixa o motor abrir " +
+                            "direto arquivos de pastas como Download, então o Hórus faz uma cópia na primeira vez."
+                    )
+                    TextButton(onClick = { vm.limparCopias() }, enabled = !vm.ocupado) {
+                        Text("Apagar cópias internas", color = Vermelho, fontSize = 12.sp)
+                    }
+                }
                 val pastas = vm.pastasExtras
                 if (pastas.isNotEmpty()) {
                     Rotulo("Pastas extras")
@@ -906,6 +915,9 @@ private fun BotaoGerar(vm: ImagemViewModel, motorDisponivel: Boolean) {
                         (if (e.total > 0) e.passo.toFloat() / e.total else null)
                 }
                 EstadoGeracao.Finalizando -> "Finalizando a imagem…" to null
+                is EstadoGeracao.Copiando ->
+                    "Preparando o modelo (só na primeira vez): ${tamanhoLegivel(e.feito)} de ${tamanhoLegivel(e.total)}" to
+                        (if (e.total > 0) e.feito.toFloat() / e.total else null)
                 is EstadoGeracao.Ampliando ->
                     (if (e.total > 0) "Ampliando: parte ${e.feito} de ${e.total}" else "Ampliando…") to
                         (if (e.total > 0) e.feito.toFloat() / e.total else null)
