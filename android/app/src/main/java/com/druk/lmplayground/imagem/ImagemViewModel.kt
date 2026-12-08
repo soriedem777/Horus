@@ -80,6 +80,7 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     var threads by mutableStateOf(prefs.getInt("threads", threadsPadrao()))
     var lote by mutableStateOf(prefs.getInt("lote", 1))
     var usarGpu by mutableStateOf(prefs.getBoolean("gpu", false))
+    var economizarMemoria by mutableStateOf(prefs.getBoolean("economizar_memoria", true))
     var forca by mutableStateOf(prefs.getFloat("forca", 0.6f))
     var fotoPartida by mutableStateOf<File?>(null)
         private set
@@ -935,7 +936,8 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         if (prefs.getBoolean("memoria_ok_" + m.nome, false)) return null
         val am = getApplication<Application>().getSystemService(ActivityManager::class.java) ?: return null
         val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
-        val bytes = arquivosUsados().sumOf { it.tamanhoBytes }
+        val bruto = arquivosUsados().sumOf { it.tamanhoBytes }
+        val bytes = if (comprimirPesos()) bruto * 55 / 100 else bruto
         val fatorHd = if (altaDefinicao) escalaHd * escalaHd else 1f
         val pixels = (largura.toLong() * altura * lote * fatorHd).toLong()
         val precisa = (bytes * 1.15).toLong() + 400L * 1024 * 1024 + pixels * 1500L
@@ -954,6 +956,12 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancelarAvisoMemoria() {
         avisoMemoria = null
+    }
+
+    /** Comprime os pesos para 8 bits ao carregar (modelos que não são GGUF já comprimido). */
+    private fun comprimirPesos(): Boolean {
+        val m = modeloEscolhido ?: return false
+        return economizarMemoria && !m.nome.lowercase().endsWith(".gguf")
     }
 
     private fun backend(): String = if (usarGpu && gpuDisponivel) "vulkan0" else "cpu"
@@ -1000,6 +1008,7 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         ctx("n_threads", threads.toString())
         ctx("enable_mmap", "true")
         ctx("backend", backend())
+        if (comprimirPesos()) ctx("wtype", "q8_0")
 
         val genChaves = arrayListOf<String>()
         val genValores = arrayListOf<String>()
@@ -1313,6 +1322,7 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
             .putInt("threads", threads)
             .putInt("lote", lote)
             .putBoolean("gpu", usarGpu)
+            .putBoolean("economizar_memoria", economizarMemoria)
             .putFloat("forca", forca)
             .putString("estilo", estilo.name)
             .putBoolean("usar_referencias", usarReferencias)

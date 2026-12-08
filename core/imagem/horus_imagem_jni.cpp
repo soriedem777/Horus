@@ -66,6 +66,8 @@ void set_error(const std::string& where, sd_status_t status) {
     if (detail && *detail) {
         msg += ": ";
         msg += detail;
+        if (!g_last_log_error.empty() && g_last_log_error != detail)
+            msg += "\nMotivo do motor: " + g_last_log_error;
     } else if (!g_last_log_error.empty()) {
         msg += ": " + g_last_log_error;
     }

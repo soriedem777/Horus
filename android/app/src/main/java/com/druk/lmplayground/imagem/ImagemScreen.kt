@@ -845,6 +845,17 @@ private fun Ajustes(vm: ImagemViewModel) {
                     FilterChip(selected = vm.lote == n, onClick = { if (!vm.ocupado) vm.lote = n }, label = { Text("$n") })
                 }
             }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Economizar memória", color = TextoClaro, fontSize = 14.sp)
+                    Explicacao("Comprime o modelo na hora de carregar: usa quase metade da memória, com diferença quase invisível na imagem. Deixe ligado em modelos grandes (SDXL, Flux).")
+                }
+                Switch(
+                    checked = vm.economizarMemoria,
+                    onCheckedChange = { if (!vm.ocupado) vm.economizarMemoria = it },
+                    colors = SwitchDefaults.colors(checkedThumbColor = Fundo1, checkedTrackColor = Ciano)
+                )
+            }
             if (vm.gpuDisponivel) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
