@@ -334,6 +334,18 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         procurarModelos()
     }
 
+    /** Apaga um modelo baixado em peças (libera o espaço). */
+    fun apagarModeloPecas(m: ModeloImagem) {
+        if (ocupado) return
+        desligar()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { ModelosImagem.apagar(getApplication(), m) }
+            if (modeloEscolhido?.uri == m.uri) modeloEscolhido = null
+            aviso = "Apaguei ${m.nome}."
+            procurarModelos()
+        }
+    }
+
     fun esquecer(m: ModeloImagem) {
         ModelosImagem.esquecer(getApplication(), m)
         if (modeloEscolhido?.uri == m.uri) modeloEscolhido = null
@@ -480,6 +492,15 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     var erroRepo by mutableStateOf<String?>(null)
         private set
 
+    /** Uma peça de um modelo dividido em pastas, e para onde ela vai. */
+    data class Peca(val pasta: String, val arquivoRepo: String, val nomeLocal: String, val tamanho: Long)
+
+    /** Peças do modelo (unet, vae, text_encoder, text_encoder_2), se a página tiver. */
+    var pecasRepo by mutableStateOf<List<Peca>?>(null)
+        private set
+    var repoAtual by mutableStateOf<String?>(null)
+        private set
+
     /** "owner/nome" a partir de um link de página do Hugging Face (ou do próprio "owner/nome"). */
     private fun repoDoLink(link: String): String? {
         var t = link.trim().substringBefore('?').removeSuffix("/")
@@ -548,16 +569,20 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
                             caminho.split('/').joinToString("/") { Uri.encode(it) }, aviso)
                     }
                     Result.success(lista.sortedWith(compareBy<ArquivoRepo> { it.aviso != null }.thenBy { it.tamanho }))
+                        .also { pecasEncontradas = buscarPecas(repo) }
                 } catch (t: Throwable) {
                     Result.failure(IllegalStateException("Não consegui consultar o Hugging Face: ${t.message ?: t.javaClass.simpleName}"))
                 }
             }
             procurandoRepo = false
+            repoAtual = repo
+            pecasRepo = pecasEncontradas
+            pecasEncontradas = null
             resultado.onSuccess { l ->
                 arquivosRepo = l
-                if (l.isEmpty()) {
-                    erroRepo = "Essa página não tem um arquivo completo, só as peças em pastas. " +
-                        "Procure no Hugging Face uma versão \"single file\", \"safetensors\" ou GGUF desse modelo."
+                if (l.isEmpty() && pecasRepo.isNullOrEmpty()) {
+                    erroRepo = "Não achei nada que o Hórus consiga usar nessa página. Se for um ControlNet, LoRA de " +
+                        "outro formato ou um modelo dividido em muitas partes, procure uma versão \"single file\" ou GGUF."
                 }
             }.onFailure { erroRepo = it.message }
         }
@@ -566,11 +591,133 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     fun limparBuscaRepo() {
         arquivosRepo = null
         erroRepo = null
+        pecasRepo = null
+        repoAtual = null
     }
 
+    @Volatile private var pecasEncontradas: List<Peca>? = null
+
+    /**
+     * Procura as peças de um modelo em formato "diffusers": unet (a que
+     * desenha), vae (cores) e text_encoder/text_encoder_2 (leem o pedido).
+     * Prefere as versões fp16 (metade do tamanho). Retorna null se não for
+     * um modelo em peças que o motor saiba juntar.
+     */
+    private fun buscarPecas(repo: String): List<Peca>? = try {
+        val pecas = mutableListOf<Peca>()
+        for (pasta in listOf("unet", "vae", "text_encoder", "text_encoder_2")) {
+            val url = java.net.URL("https://huggingface.co/api/models/$repo/tree/main/$pasta")
+            val con = url.openConnection() as java.net.HttpURLConnection
+            con.connectTimeout = 15000
+            con.readTimeout = 20000
+            con.setRequestProperty("User-Agent", "HorusIA")
+            if (con.responseCode != 200) {
+                if (pasta == "unet") return null else continue
+            }
+            val arr = org.json.JSONArray(con.inputStream.bufferedReader().use { it.readText() })
+            val arquivos = (0 until arr.length()).map { arr.getJSONObject(it) }
+                .filter { it.optString("type") == "file" }
+                .map { it.optString("path") to (it.optJSONObject("lfs")?.optLong("size") ?: it.optLong("size")) }
+            val base = if (pasta == "unet" || pasta == "vae") "diffusion_pytorch_model" else "model"
+            val escolhido = arquivos.firstOrNull { it.first == "$pasta/$base.fp16.safetensors" }
+                ?: arquivos.firstOrNull { it.first == "$pasta/$base.safetensors" }
+            if (escolhido == null) {
+                if (pasta == "unet") return null else continue
+            }
+            pecas += Peca(pasta, escolhido.first, "$base.safetensors", escolhido.second)
+        }
+        // Precisa pelo menos de unet + vae + um codificador de texto.
+        if (pecas.any { it.pasta == "vae" } && pecas.any { it.pasta.startsWith("text_encoder") }) pecas else null
+    } catch (_: Throwable) {
+        null
+    }
+
+    /** Baixa todas as peças, uma depois da outra, e junta numa pasta que o motor lê. */
+    fun baixarPecas() {
+        val repo = repoAtual ?: return
+        val pecas = pecasRepo ?: return
+        val ctx = getApplication<Application>()
+        val destino = java.io.File(ModelosImagem.pastaPecas(ctx), repo.replace('/', '_').let { d ->
+            d.substringBefore('_') + "__" + d.substringAfter('_')
+        })
+        val total = pecas.sumOf { it.tamanho }
+        val livre = android.os.StatFs(ModelosImagem.pastaPecas(ctx).absolutePath).availableBytes
+        if (livre < total + 300L * 1024 * 1024) {
+            erro = "Falta espaço: as peças somam ${gb(total)} e há ${gb(livre)} livres."
+            return
+        }
+        java.io.File(destino, ModelosImagem.MARCA_PRONTO).delete()
+        val wm = androidx.work.WorkManager.getInstance(ctx)
+        val trabalho = "imagem_pecas_" + destino.name
+        var cadeia: androidx.work.WorkContinuation? = null
+        pecas.forEach { p ->
+            val pasta = java.io.File(destino, p.pasta).apply { mkdirs() }
+            val nomeTela = destino.name.substringAfter("__") + " · " + p.pasta
+            val dados = androidx.work.Data.Builder()
+                .putString(com.druk.lmplayground.download.DownloadWorker.KEY_URL,
+                    "https://huggingface.co/$repo/resolve/main/" + p.arquivoRepo.split('/').joinToString("/") { Uri.encode(it) })
+                .putString(com.druk.lmplayground.download.DownloadWorker.KEY_FILENAME, p.nomeLocal)
+                .putString(com.druk.lmplayground.download.DownloadWorker.KEY_MODEL_NAME, nomeTela)
+                .putString(com.druk.lmplayground.download.DownloadWorker.KEY_STORAGE_URI, Uri.fromFile(pasta).toString())
+                .putString(com.druk.lmplayground.download.DownloadWorker.KEY_WORK_NAME, trabalho)
+                .build()
+            val pedido = androidx.work.OneTimeWorkRequestBuilder<com.druk.lmplayground.download.DownloadWorker>()
+                .setInputData(dados)
+                .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
+                .addTag(com.druk.lmplayground.download.DownloadWorker.TAG_MODEL_DOWNLOAD)
+                .addTag("peca_" + p.pasta)
+                .build()
+            cadeia = cadeia?.then(pedido) ?: wm.beginUniqueWork(trabalho, androidx.work.ExistingWorkPolicy.REPLACE, pedido)
+        }
+        cadeia?.enqueue() ?: return
+        val nomeModelo = destino.name.substringAfter("__")
+        downloadNome = null
+        downloadTrabalho = trabalho
+        downloadTexto = "Baixando $nomeModelo em ${pecas.size} peças (${gb(total)})…"
+        downloadFracao = null
+        aviso = "Baixando as ${pecas.size} peças de $nomeModelo. Quando terminar, ele aparece na lista como \"$nomeModelo (peças)\"."
+        viewModelScope.launch {
+            wm.getWorkInfosForUniqueWorkFlow(trabalho).collect { lista ->
+                if (lista.isEmpty()) return@collect
+                val falhou = lista.firstOrNull { it.state == androidx.work.WorkInfo.State.FAILED || it.state == androidx.work.WorkInfo.State.CANCELLED }
+                when {
+                    lista.all { it.state == androidx.work.WorkInfo.State.SUCCEEDED } -> {
+                        withContext(Dispatchers.IO) { java.io.File(destino, ModelosImagem.MARCA_PRONTO).writeText(repo) }
+                        downloadTexto = null
+                        downloadFracao = null
+                        downloadTrabalho = null
+                        aviso = "$nomeModelo pronto! Já aparece na lista de modelos."
+                        procurarModelos()
+                    }
+                    falhou != null -> {
+                        downloadTexto = null
+                        downloadFracao = null
+                        downloadTrabalho = null
+                        val motivo = falhou.outputData.getString(com.druk.lmplayground.download.DownloadWorker.KEY_ERROR)
+                        erro = "O download das peças de $nomeModelo parou" + (motivo?.let { ": $it" } ?: ".") +
+                            " Toque em Procurar e em \"Baixar em peças\" de novo para continuar."
+                    }
+                    else -> {
+                        val feitas = lista.count { it.state == androidx.work.WorkInfo.State.SUCCEEDED }
+                        val rodando = lista.firstOrNull { it.state == androidx.work.WorkInfo.State.RUNNING }
+                        val baixado = rodando?.progress?.getLong(com.druk.lmplayground.download.DownloadWorker.KEY_BYTES_DOWNLOADED, 0L) ?: 0L
+                        val totalPeca = rodando?.progress?.getLong(com.druk.lmplayground.download.DownloadWorker.KEY_TOTAL_BYTES, 0L) ?: 0L
+                        val jaFeito = pecas.take(feitas).sumOf { it.tamanho }
+                        downloadFracao = if (total > 0) ((jaFeito + baixado).toFloat() / total) else null
+                        downloadTexto = "Baixando $nomeModelo: peça ${(feitas + 1).coerceAtMost(pecas.size)} de ${pecas.size}" +
+                            (if (totalPeca > 0) " (${tamanhoLegivel(baixado)} de ${tamanhoLegivel(totalPeca)})" else "")
+                    }
+                }
+            }
+        }
+    }
+
+    private var downloadTrabalho: String? = null
+
     fun cancelarDownload() {
-        val nome = downloadNome ?: return
-        androidx.work.WorkManager.getInstance(getApplication()).cancelUniqueWork("imagem_download_$nome")
+        val wm = androidx.work.WorkManager.getInstance(getApplication())
+        downloadTrabalho?.let { wm.cancelUniqueWork(it) }
+        downloadNome?.let { wm.cancelUniqueWork("imagem_download_$it") }
     }
 
     fun escolherModelo(m: ModeloImagem) {

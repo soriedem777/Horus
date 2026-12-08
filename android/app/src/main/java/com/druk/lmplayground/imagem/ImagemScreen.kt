@@ -442,6 +442,11 @@ private fun LinhaArquivo(vm: ImagemViewModel, arq: ModeloImagem) {
                     Text("Tirar da lista", color = Vermelho, fontSize = 12.sp)
                 }
             }
+            if (arq.origem == "Baixado em peças") {
+                TextButton(onClick = { vm.apagarModeloPecas(arq) }, enabled = !vm.ocupado) {
+                    Text("Apagar", color = Vermelho, fontSize = 12.sp)
+                }
+            }
         }
     }
 }
@@ -481,6 +486,20 @@ private fun DialogoLink(vm: ImagemViewModel, fechar: () -> Unit) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
                 vm.erroRepo?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.error) }
+                vm.pecasRepo?.takeIf { it.isNotEmpty() }?.let { pecas ->
+                    val total = pecas.sumOf { it.tamanho }
+                    Text(
+                        "Modelo em peças: ${pecas.joinToString { it.pasta }} (${tamanhoLegivel(total)} no total). " +
+                            "O Hórus baixa todas e junta sozinho.",
+                        fontSize = 13.sp
+                    )
+                    Button(onClick = { vm.baixarPecas(); fecharTudo() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Baixar em peças (com todas as partes)")
+                    }
+                    if (!vm.arquivosRepo.isNullOrEmpty()) {
+                        Text("Ou um arquivo completo:", fontSize = 13.sp)
+                    }
+                }
                 vm.arquivosRepo?.takeIf { it.isNotEmpty() }?.let { lista ->
                     Text("Toque no arquivo para baixar:", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     lista.forEach { a ->

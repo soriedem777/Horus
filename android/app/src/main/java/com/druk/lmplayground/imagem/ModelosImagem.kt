@@ -6,6 +6,7 @@ import androidx.documentfile.provider.DocumentFile
 import com.druk.lmplayground.storage.StorageDocuments
 import com.druk.lmplayground.storage.StoragePreferences
 import java.io.BufferedInputStream
+import java.io.File
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.InputStream
@@ -144,6 +145,12 @@ object ModelosImagem {
         c.getSharedPreferences(PREFS_EXTERNOS, Context.MODE_PRIVATE).getString(K_TIPO + uri, null)
             ?.let { runCatching { TipoArquivoImagem.valueOf(it) }.getOrNull() }
 
+    /** Onde ficam os modelos baixados em peças (o motor lê a pasta direto). */
+    fun pastaPecas(c: Context): File =
+        File(c.getExternalFilesDir(null) ?: c.filesDir, "modelos_em_pecas").apply { mkdirs() }
+
+    const val MARCA_PRONTO = "horus_pronto"
+
     fun extensaoAceita(nome: String): Boolean = EXTENSOES.any { nome.lowercase().endsWith(it) }
 
     /**
@@ -195,7 +202,16 @@ object ModelosImagem {
             val rotulo = "Pasta: " + (d.name ?: "extra")
             try { d.listFiles().forEach { avaliar(it, rotulo, false) } } catch (_: Throwable) {}
         }
-        // 3) Arquivos avulsos escolhidos no armazenamento
+        // 3) Modelos baixados em peças (formato diffusers), já juntos numa pasta do app
+        pastaPecas(context).listFiles()?.filter { it.isDirectory }?.forEach { dir ->
+            val unet = File(dir, "unet/diffusion_pytorch_model.safetensors")
+            if (!File(dir, MARCA_PRONTO).exists() || !unet.exists()) return@forEach
+            val tamanho = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            val nome = dir.name.substringAfter("__") + " (peças)"
+            achados["pecas|" + dir.name] = ModeloImagem(nome, tamanho, Uri.fromFile(dir), TipoArquivoImagem.COMPLETO,
+                origem = "Baixado em peças", avulso = false)
+        }
+        // 4) Arquivos avulsos escolhidos no armazenamento
         for (a in arquivosExternos(context)) {
             val f = try { DocumentFile.fromSingleUri(context, Uri.parse(a)) } catch (_: Throwable) { null } ?: continue
             if (!f.exists()) continue
@@ -396,8 +412,11 @@ object ModelosImagem {
         }
     }
 
-    /** Apaga um arquivo da pasta de modelos. */
+    /** Apaga um arquivo da pasta de modelos (ou a pasta de um modelo em peças). */
     fun apagar(context: Context, m: ModeloImagem): Boolean = try {
+        if (m.uri.scheme == "file" && File(m.uri.path ?: "").isDirectory) {
+            return File(m.uri.path!!).deleteRecursively()
+        }
         androidx.documentfile.provider.DocumentFile.fromSingleUri(context, m.uri)?.delete() == true ||
             android.provider.DocumentsContract.deleteDocument(context.contentResolver, m.uri)
     } catch (_: Throwable) {
