@@ -146,6 +146,23 @@ object ModelosImagem {
 
     fun extensaoAceita(nome: String): Boolean = EXTENSOES.any { nome.lowercase().endsWith(it) }
 
+    /**
+     * Arquivos de dentro de um modelo dividido em pastas (formato "diffusers"
+     * do Hugging Face): sozinhos não geram imagem. Retorna a explicação, ou
+     * null se o nome não parece um pedaço.
+     */
+    fun explicacaoPedaco(nome: String): String? {
+        val n = nome.lowercase()
+        val pedaco = n.startsWith("diffusion_pytorch_model") || n == "model.safetensors" ||
+            Regex("""^model-\d{5}-of-\d{5}\.safetensors$""").matches(n) || n == "pytorch_model.bin" ||
+            Regex("""^diffusion_pytorch_model-\d{5}-of-\d{5}""").containsMatchIn(n)
+        if (!pedaco) return null
+        return "\"$nome\" é só um pedaço de um modelo dividido em pastas (unet, vae, text_encoder) no " +
+            "Hugging Face. Sozinho ele não gera imagem. Na página do modelo, baixe o arquivo único " +
+            ".safetensors que fica fora das pastas (ex.: \"nome-do-modelo.safetensors\"), ou uma versão " +
+            "\"single file\" ou GGUF do mesmo modelo."
+    }
+
     fun listar(context: Context): ArquivosImagem {
         val cache = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val achados = linkedMapOf<String, ModeloImagem>()

@@ -206,7 +206,7 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
                 ImagemService.MSG_ERRO -> {
                     estado = EstadoGeracao.Parado
                     previa = null
-                    erro = d.getString(ImagemService.K_MENSAGEM)
+                    erro = explicarErro(d.getString(ImagemService.K_MENSAGEM))
                 }
             }
         }
@@ -251,6 +251,25 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    /** Junta ao erro técnico do motor uma explicação em português. */
+    private fun explicarErro(msg: String?): String? {
+        if (msg == null) return null
+        val dica = when {
+            "cannot load component" in msg || "cannot identify model family" in msg ->
+                "O motor não conseguiu montar o modelo. Causas comuns: o arquivo é só um pedaço de um modelo " +
+                    "dividido em pastas, faltam partes (VAE ou codificador de texto, em \"Partes do modelo\"), " +
+                    "o download veio incompleto, ou faltou memória (tente sem a placa de vídeo, 1 imagem, tamanho menor)."
+            "unknown format" in msg || "invalid model source" in msg ->
+                "O arquivo não está num formato que o motor lê, ou está corrompido/incompleto."
+            "out of memory" in msg.lowercase() || "failed to allocate" in msg.lowercase() ->
+                "Faltou memória. Tente um tamanho menor, 1 imagem por vez, sem alta definição, ou um modelo mais leve."
+            "vulkan" in msg.lowercase() ->
+                "Problema com a placa de vídeo. Desligue \"Usar a placa de vídeo\" e tente de novo."
+            else -> null
+        }
+        return if (dica == null) msg else "$dica\n\nDetalhe técnico: $msg"
     }
 
     // ---------- modelos ----------
@@ -696,6 +715,7 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         val m = modeloEscolhido ?: run { erro = "Escolha um modelo de imagem primeiro."; return }
         if (prompt.isBlank()) { erro = "Escreva o que você quer na imagem."; return }
         if (ocupado) return
+        ModelosImagem.explicacaoPedaco(m.nome)?.let { if (m.tipo != TipoArquivoImagem.DIFUSAO || codificadoresEscolhidos.isEmpty()) { erro = it; return } }
         if (m.tipo == TipoArquivoImagem.DIFUSAO && codificadoresEscolhidos.isEmpty()) {
             erro = "Esse arquivo tem só a parte de difusão. Coloque na pasta também o codificador de texto " +
                 "(ex.: clip_l e t5xxl para Flux) e o VAE, e escolha em \"Partes do modelo\"."
