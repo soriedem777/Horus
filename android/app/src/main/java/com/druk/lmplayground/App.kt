@@ -79,6 +79,9 @@ class App : Application() {
             override fun onActivityDestroyed(activity: Activity) {}
         })
 
+        // Imagem sendo feita com a tela fechada: a conversa espera ela terminar.
+        com.druk.lmplayground.imagem.ImagemModo.iniciar(this)
+
         inferenceClient = InferenceClient(
             appContext = applicationContext,
             serviceComponent = ComponentName(this, LlamaService::class.java),

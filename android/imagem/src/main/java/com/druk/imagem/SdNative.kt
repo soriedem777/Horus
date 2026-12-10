@@ -66,6 +66,16 @@ object SdNative {
     /** Última prévia [w, h, pixels...] ou null. */
     @JvmStatic external fun nativePreview(): IntArray?
 
+    /**
+     * Roda um roteiro DGL do stable-diffusion.cpp (PhotoMaker). As entradas
+     * são os parâmetros de texto de `fn main`. Retorna [1, w, h, pixels...]
+     * ou null em caso de erro (veja [nativeLastError]).
+     */
+    @JvmStatic external fun nativeDgl(roteiro: String, nomes: Array<String>, valores: Array<String>, nucleos: Int): IntArray?
+
+    /** Cancela o roteiro DGL em andamento. */
+    @JvmStatic external fun nativeCancelDgl()
+
     @JvmStatic external fun nativeCancel(handle: Long)
 
     @JvmStatic external fun nativeFree(handle: Long)

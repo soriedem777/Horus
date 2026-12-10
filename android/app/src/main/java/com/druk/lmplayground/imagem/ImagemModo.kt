@@ -1,5 +1,11 @@
 package com.druk.lmplayground.imagem
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
@@ -28,4 +34,27 @@ object ImagemModo {
      */
     @Volatile
     var melhorador: (suspend (texto: String, esperarRecarga: Boolean) -> String)? = null
+
+    /** Quantas telas "Criar imagem" estão abertas agora. */
+    val telasAbertas = AtomicInteger(0)
+
+    /**
+     * Chamado no início do app (processo principal). Se uma imagem ainda está
+     * sendo feita (o app reabriu no meio), a conversa espera; quando o motor
+     * de imagem termina, ele avisa e a conversa volta a carregar o modelo.
+     */
+    fun iniciar(ctx: Context) {
+        val app = ctx.applicationContext
+        if (ImagemService.trabalhando(app)) ativo.value = true
+        val receptor = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: Intent?) {
+                if (telasAbertas.get() == 0) ativo.value = false
+            }
+        }
+        try {
+            ContextCompat.registerReceiver(
+                app, receptor, IntentFilter(ImagemService.ACAO_IMAGEM_LIVRE), ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        } catch (_: Throwable) {}
+    }
 }

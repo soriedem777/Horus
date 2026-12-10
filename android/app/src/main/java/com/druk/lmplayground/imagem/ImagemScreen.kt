@@ -811,6 +811,28 @@ private fun PessoaReferencia(
                 }
                 when {
                     m == null -> {}
+                    m.maxReferencias == 0 && m.tipo == TipoArquivoImagem.COMPLETO -> {
+                        if (vm.arquivos.fotomakers.isNotEmpty()) {
+                            Explicacao(
+                                "Com este modelo, o rosto vem pelo PhotoMaker: o modelo desenha a cena do jeito do " +
+                                    "pedido e o rosto fica parecido com as fotos (funciona com modelos SDXL, como o do livro). " +
+                                    "Fotos só do rosto, de frente e de perfil, funcionam melhor."
+                            )
+                        } else {
+                            Aviso(
+                                "Para manter o rosto com este modelo, falta o PhotoMaker (${FotoMaker.TAMANHO_TEXTO}, uma vez só).",
+                                cor = Amarelo
+                            )
+                            OutlinedButton(
+                                onClick = { if (vm.ocupado) vm.avisarOcupado() else vm.baixarFotoMaker() },
+                                border = BorderStroke(1.dp, CianoFraco)
+                            ) {
+                                Icon(Icons.Outlined.Link, contentDescription = null, tint = Ciano, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Baixar o PhotoMaker", color = TextoClaro, fontSize = 13.sp)
+                            }
+                        }
+                    }
                     m.maxReferencias == 0 -> Aviso(
                         "O modelo escolhido não mantém a pessoa (só redesenha). Use FLUX.2 Klein, Qwen Image Edit ou Kontext.",
                         cor = Amarelo

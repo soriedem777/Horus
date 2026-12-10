@@ -609,8 +609,10 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
     init {
         com.druk.lmplayground.imagem.ImagemModo.melhorador = melhoradorDeImagem
         viewModelScope.launch {
+            var estavaAtivo = false
             com.druk.lmplayground.imagem.ImagemModo.ativo.collect { ativo ->
                 if (ativo) {
+                    estavaAtivo = true
                     if (modeloAntesDaImagem == null) modeloAntesDaImagem = _loadedModel.value
                     try {
                         descarregarModeloAgora()
@@ -620,7 +622,13 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
                     com.druk.lmplayground.imagem.ImagemModo.conversaLiberada.value = false
                     val anterior = modeloAntesDaImagem
                     modeloAntesDaImagem = null
-                    if (anterior != null && _loadedModel.value == null) loadModel(anterior)
+                    if (anterior != null && _loadedModel.value == null) {
+                        loadModel(anterior)
+                    } else if (estavaAtivo && _loadedModel.value == null) {
+                        // O app reabriu durante uma imagem: agora que ela terminou, volta o último modelo.
+                        carregarUltimoModelo()
+                    }
+                    estavaAtivo = false
                 }
             }
         }
@@ -633,6 +641,15 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             kotlinx.coroutines.delay(1200)
             if (runtime.model != null || _loadedModel.value != null || _currentSessionId.value != null) return@launch
+            // Imagem sendo feita: espera ela terminar (o modelo volta depois, sozinho).
+            if (com.druk.lmplayground.imagem.ImagemModo.ativo.value) return@launch
+            carregarUltimoModelo()
+        }
+    }
+
+    private fun carregarUltimoModelo() {
+        viewModelScope.launch {
+            if (runtime.model != null || _loadedModel.value != null) return@launch
             val arq = RoteadorHorus.ultimoModelo(app) ?: return@launch
             val existe = try {
                 withContext(Dispatchers.IO) { storageRepository.getModelFiles().any { it.name == arq } }
