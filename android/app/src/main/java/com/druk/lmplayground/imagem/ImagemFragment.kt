@@ -62,6 +62,16 @@ class ImagemFragment : Fragment() {
         if (uri != null && pos != null) viewModel.definirReferencia(pos, uri)
     }
 
+    // Segurar o dedo no quadrado: escolhe a imagem pelo gerenciador de arquivos
+    // (Downloads, WhatsApp...), para fotos ou desenhos que não aparecem na galeria.
+    private val escolherReferenciaArquivo = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val pos = posicaoPendente
+        posicaoPendente = null
+        if (uri != null && pos != null) viewModel.definirReferencia(pos, uri)
+    }
+
     private val motorDisponivel: Boolean
         get() = Build.SUPPORTED_64_BIT_ABIS.contains("arm64-v8a")
 
@@ -99,6 +109,14 @@ class ImagemFragment : Fragment() {
                             )
                         } catch (e: Exception) {
                             Toast.makeText(requireContext(), "Não consegui abrir as fotos.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onEscolherReferenciaArquivo = { pos ->
+                        posicaoPendente = pos
+                        try {
+                            escolherReferenciaArquivo.launch(arrayOf("image/*"))
+                        } catch (e: Exception) {
+                            Toast.makeText(requireContext(), "Não consegui abrir os arquivos.", Toast.LENGTH_SHORT).show()
                         }
                     },
                     onEscolherArquivo = {
