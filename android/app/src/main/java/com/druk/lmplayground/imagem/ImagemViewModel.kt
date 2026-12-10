@@ -907,7 +907,7 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val f = withContext(Dispatchers.IO) { copiarFoto(uri) }
             if (f == null) {
-                aviso = "Não consegui abrir essa imagem. Tente outra, ou segure o dedo no quadrado para escolher de arquivos."
+                aviso = "Não consegui abrir essa imagem. Tente outra."
             } else {
                 fotoPartida = f
                 aviso = "Foto de partida escolhida. Força menor = mais parecida com a foto."
