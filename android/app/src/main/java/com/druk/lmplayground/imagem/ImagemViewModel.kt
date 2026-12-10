@@ -49,6 +49,9 @@ sealed interface EstadoGeracao {
 
 enum class Formato(val rotulo: String) { QUADRADO("Quadrado"), RETRATO("Retrato"), PAISAGEM("Paisagem") }
 
+/** Tempo máximo do "Melhorar pedido", incluindo religar o modelo de conversa. */
+private const val LIMITE_MELHORIA_MS = 120_000L
+
 class ImagemViewModel(app: Application) : AndroidViewModel(app) {
 
     private val prefs = app.getSharedPreferences("imagem_tela", Context.MODE_PRIVATE)
@@ -110,7 +113,7 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
                 referencias[pos] = destino
                 usarReferencias = true
             } else {
-                erro = "Não consegui abrir essa foto."
+                aviso = "Não consegui abrir essa imagem. Tente outra, ou segure o dedo no quadrado para escolher de arquivos."
             }
         }
     }
@@ -156,6 +159,32 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
 
     var melhorando by mutableStateOf(false)
         private set
+
+    /** Tarefa do "Melhorar pedido" em andamento (para o botão Cancelar). */
+    private var tarefaMelhoria: kotlinx.coroutines.Job? = null
+
+    /** O que a tela está fazendo agora, para avisar quando um toque for ignorado. */
+    fun motivoOcupado(): String = when {
+        melhorando -> "Espere: o Hórus está melhorando o pedido (ou toque em Cancelar)."
+        else -> when (val e = estado) {
+            EstadoGeracao.LiberandoConversa -> "Espere: liberando a memória do modelo de conversa."
+            EstadoGeracao.CarregandoModelo -> "Espere: carregando o modelo de imagem."
+            is EstadoGeracao.Gerando -> "Espere: gerando a imagem (ou toque em Cancelar)."
+            EstadoGeracao.Finalizando -> "Espere: finalizando a imagem."
+            is EstadoGeracao.Ampliando -> "Espere: ampliando a imagem."
+            is EstadoGeracao.Copiando -> "Espere: copiando o modelo para o app (só na primeira vez)."
+            EstadoGeracao.Parado -> ""
+        }
+    }
+
+    /** Toque num botão com a tela ocupada: explica em vez de não fazer nada. */
+    fun avisarOcupado() {
+        aviso = motivoOcupado().ifBlank { null }
+    }
+
+    fun cancelarMelhoria() {
+        tarefaMelhoria?.cancel()
+    }
     var promptAnterior by mutableStateOf<String?>(null)
         private set
 
@@ -878,7 +907,7 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val f = withContext(Dispatchers.IO) { copiarFoto(uri) }
             if (f == null) {
-                erro = "Não consegui abrir essa foto."
+                aviso = "Não consegui abrir essa imagem. Tente outra, ou segure o dedo no quadrado para escolher de arquivos."
             } else {
                 fotoPartida = f
                 aviso = "Foto de partida escolhida. Força menor = mais parecida com a foto."
@@ -914,8 +943,19 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 bmp
             }
+            // Desenho em PNG com fundo transparente: JPEG deixaria o fundo preto.
+            val semAlfa = if (reduzida.hasAlpha()) {
+                Bitmap.createBitmap(reduzida.width, reduzida.height, Bitmap.Config.ARGB_8888).also { b ->
+                    val c = android.graphics.Canvas(b)
+                    c.drawColor(android.graphics.Color.WHITE)
+                    c.drawBitmap(reduzida, 0f, 0f, null)
+                }
+            } else {
+                reduzida
+            }
             val destino = File(ctx.cacheDir, "foto_partida_${System.currentTimeMillis()}.jpg")
-            destino.outputStream().use { reduzida.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            destino.outputStream().use { semAlfa.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            if (semAlfa !== reduzida) semAlfa.recycle()
             if (reduzida !== bmp) reduzida.recycle()
             bmp.recycle()
             destino
@@ -1197,30 +1237,43 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         }
         erro = null
         melhorando = true
-        viewModelScope.launch {
+        tarefaMelhoria = viewModelScope.launch {
             val religar = ImagemModo.ativo.value
             if (religar) {
                 desligar()
                 ImagemModo.ativo.value = false
             }
             var ok = false
+            var cancelada = false
             try {
                 val original = prompt.trim()
                 var pedidoComEstilo = if (estilo == EstiloImagem.LIVRE) original
                     else "$original\nStyle: ${estilo.dicaMelhoria}"
                 if (referenciasAtivas) pedidoComEstilo += "\n" + IdentidadeImagem.notaMelhoria(original)
-                val novo = f(pedidoComEstilo, religar)
-                promptAnterior = original
-                prompt = novo
-                salvarPreferencias()
-                ok = true
+                // Limite total de 2 minutos (antes podia passar de 4 minutos
+                // com a tela travada se o modelo de conversa demorasse).
+                val novo = withTimeoutOrNull(LIMITE_MELHORIA_MS) { f(pedidoComEstilo, religar) }
+                if (novo == null) {
+                    erro = "O modelo de conversa demorou demais para melhorar o pedido. " +
+                        "Tente um modelo mais leve ou gere sem melhorar."
+                } else {
+                    promptAnterior = original
+                    prompt = novo
+                    salvarPreferencias()
+                    ok = true
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                cancelada = true
+                aviso = "Melhoria cancelada. O pedido ficou como estava."
             } catch (e: IllegalStateException) {
                 erro = e.message
             } catch (e: Throwable) {
                 erro = "Não consegui melhorar o pedido: ${e.message ?: e.javaClass.simpleName}"
             } finally {
                 melhorando = false
+                tarefaMelhoria = null
             }
+            if (cancelada) return@launch
             if (depois != null) {
                 if (!ok) aviso = "Vou desenhar com o pedido do jeito que está."
                 erro = null

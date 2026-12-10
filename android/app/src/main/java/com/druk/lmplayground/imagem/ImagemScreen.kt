@@ -5,7 +5,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -104,6 +106,7 @@ fun ImagemScreen(
     onCompartilhar: (File) -> Unit,
     onEscolherFoto: () -> Unit,
     onEscolherReferencia: (PosicaoReferencia) -> Unit,
+    onEscolherReferenciaArquivo: (PosicaoReferencia) -> Unit,
     onEscolherArquivo: () -> Unit,
     onAdicionarPasta: () -> Unit,
     onAviso: (String) -> Unit,
@@ -149,7 +152,7 @@ fun ImagemScreen(
                 ModeloDoLivro(vm)
                 MeusArquivos(vm, onEscolherArquivo, onAdicionarPasta)
                 CampoPedido(vm)
-                PessoaReferencia(vm, onEscolherReferencia)
+                PessoaReferencia(vm, onEscolherReferencia, onEscolherReferenciaArquivo)
                 Realismo(vm)
                 FotoPartida(vm, onEscolherFoto)
                 Ajustes(vm)
@@ -453,8 +456,12 @@ private fun LinhaArquivo(vm: ImagemViewModel, arq: ModeloImagem) {
 }
 
 @Composable
-private fun DialogoLink(vm: ImagemViewModel, fechar: () -> Unit) {
-    var link by remember { mutableStateOf("") }
+private fun DialogoLink(vm: ImagemViewModel, linkInicial: String = "", fechar: () -> Unit) {
+    var link by remember { mutableStateOf(linkInicial) }
+    // Aberto a partir da lista de modelos: já procura os arquivos.
+    LaunchedEffect(linkInicial) {
+        if (linkInicial.isNotBlank()) vm.procurarNoRepo(linkInicial)
+    }
     var nome by remember { mutableStateOf("") }
     val fecharTudo = { vm.limparBuscaRepo(); fechar() }
     val deArquivo = link.isNotBlank() && vm.ehLinkDeArquivo(link)
@@ -573,6 +580,9 @@ private fun CampoPedido(vm: ImagemViewModel) {
                 }
                 if (vm.promptAnterior != null && !vm.ocupado) {
                     TextButton(onClick = { vm.desfazerMelhoria() }) { Text("Desfazer", color = Ciano) }
+                }
+                if (vm.melhorando) {
+                    TextButton(onClick = { vm.cancelarMelhoria() }) { Text("Cancelar", color = Vermelho) }
                 }
             }
             if (vm.melhorando) {
@@ -707,17 +717,25 @@ private fun ModeloDoLivro(vm: ImagemViewModel) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-private fun PessoaReferencia(vm: ImagemViewModel, onEscolher: (PosicaoReferencia) -> Unit) {
+private fun PessoaReferencia(
+    vm: ImagemViewModel,
+    onEscolher: (PosicaoReferencia) -> Unit,
+    onEscolherArquivo: (PosicaoReferencia) -> Unit,
+) {
     var verModelos by remember { mutableStateOf(false) }
+    var linkModelo by remember { mutableStateOf<String?>(null) }
+    linkModelo?.let { DialogoLink(vm, linkInicial = it) { linkModelo = null } }
     val m = vm.modeloEscolhido
     Cartao {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Rotulo("Pessoa de referência (manter o mesmo rosto)")
             Explicacao(
                 "Coloque fotos da pessoa: rosto de frente, os dois perfis, corpo inteiro e meio corpo " +
-                    "(e até 3 extras). Fotos nítidas, boa luz, uma pessoa só por foto."
+                    "(e até 3 extras). Fotos nítidas, boa luz, uma pessoa só por foto. " +
+                    "Toque para escolher da galeria; segure o dedo para escolher de arquivos " +
+                    "(Downloads, WhatsApp, desenhos salvos)."
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PosicaoReferencia.entries.forEach { pos ->
@@ -730,7 +748,11 @@ private fun PessoaReferencia(vm: ImagemViewModel, onEscolher: (PosicaoReferencia
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(Fundo1)
                                 .border(1.dp, if (f != null) Ciano else CianoFraco, RoundedCornerShape(12.dp))
-                                .clickable(enabled = !vm.ocupado) { onEscolher(pos) },
+                                // Sempre responde ao toque: se estiver ocupado, explica o motivo.
+                                .combinedClickable(
+                                    onClick = { if (vm.ocupado) vm.avisarOcupado() else onEscolher(pos) },
+                                    onLongClick = { if (vm.ocupado) vm.avisarOcupado() else onEscolherArquivo(pos) },
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             if (bmp != null) {
@@ -745,7 +767,7 @@ private fun PessoaReferencia(vm: ImagemViewModel, onEscolher: (PosicaoReferencia
                                         .size(26.dp)
                                         .clip(RoundedCornerShape(13.dp))
                                         .background(Color(0xAA000000))
-                                        .clickable(enabled = !vm.ocupado) { vm.removerReferencia(pos) },
+                                        .clickable { if (vm.ocupado) vm.avisarOcupado() else vm.removerReferencia(pos) },
                                     contentAlignment = Alignment.Center
                                 ) { Text("✕", color = TextoClaro, fontSize = 13.sp) }
                             } else {
@@ -807,6 +829,18 @@ private fun PessoaReferencia(vm: ImagemViewModel, onEscolher: (PosicaoReferencia
                         Text(r.nome, color = TextoClaro, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         Text(r.repo, color = Ciano, fontSize = 12.sp)
                         Explicacao(r.nota)
+                        // Abre a janela "Baixar modelo" já procurando os arquivos deste modelo.
+                        OutlinedButton(
+                            onClick = {
+                                if (vm.ocupado) vm.avisarOcupado()
+                                else linkModelo = "https://huggingface.co/${r.repo}"
+                            },
+                            border = BorderStroke(1.dp, CianoFraco)
+                        ) {
+                            Icon(Icons.Outlined.Link, contentDescription = null, tint = Ciano, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Ver arquivos e baixar", color = TextoClaro, fontSize = 13.sp)
+                        }
                     }
                 }
             }
