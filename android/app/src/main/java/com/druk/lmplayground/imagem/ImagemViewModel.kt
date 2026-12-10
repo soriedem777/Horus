@@ -220,7 +220,17 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
                     val caminho = d.getString(ImagemService.K_ARQUIVO_PREVIA) ?: return
                     previa = BitmapFactory.decodeFile(caminho)
                 }
+                ImagemService.MSG_OCIOSO -> {
+                    // Nada em andamento (já terminou): para de esperar.
+                    if (estado != EstadoGeracao.Parado) {
+                        estado = EstadoGeracao.Parado
+                        previa = null
+                        recuperarTrabalho()
+                        carregarGaleria()
+                    }
+                }
                 ImagemService.MSG_PRONTO -> {
+                    try { ImagemService.arquivoProntoFora(getApplication()).delete() } catch (_: Throwable) {}
                     estado = EstadoGeracao.Parado
                     previa = null
                     val caminhos = d.getStringArrayList(ImagemService.K_CAMINHOS) ?: arrayListOf()
@@ -266,9 +276,11 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        ImagemModo.telasAbertas.incrementAndGet()
         procurarModelos()
         carregarGaleria()
         atualizarCopias()
+        recuperarTrabalho()
         // Pedido vindo da conversa ou da voz.
         viewModelScope.launch {
             ImagemModo.pedidoPendente.collect { pedido ->
@@ -280,6 +292,34 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
                     else melhorarEGerar()
                 }
             }
+        }
+    }
+
+    /**
+     * A tela abriu de novo: se uma imagem ainda está sendo feita (a tela tinha
+     * fechado no meio), volta a acompanhar; se ficou pronta com a tela
+     * fechada, mostra o resultado.
+     */
+    private fun recuperarTrabalho() {
+        val app = getApplication<Application>()
+        val pronta = ImagemService.arquivoProntoFora(app)
+        if (pronta.exists()) {
+            try {
+                val linhas = pronta.readLines().filter { it.isNotBlank() }
+                pronta.delete()
+                val segundos = linhas.lastOrNull()?.toLongOrNull()
+                val novos = (if (segundos != null) linhas.dropLast(1) else linhas).map { File(it) }.filter { it.exists() }
+                if (novos.isNotEmpty()) {
+                    resultados.clear()
+                    resultados.addAll(novos)
+                    resultado = novos.first()
+                    infoResultado = "Ficou pronta enquanto você estava fora" + (segundos?.let { " ($it s)" } ?: "")
+                }
+            } catch (_: Throwable) {}
+        }
+        if (ImagemService.trabalhando(app)) {
+            estado = EstadoGeracao.CarregandoModelo
+            mandar(ImagemService.MSG_REGISTRAR, Bundle())
         }
     }
 
@@ -1031,8 +1071,15 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
                 "(ex.: clip_l e t5xxl para Flux) e o VAE, e escolha em \"Partes do modelo\"."
             return
         }
+        val usarFotoMaker = referenciasAtivas && m.maxReferencias == 0 && m.tipo == TipoArquivoImagem.COMPLETO
         if (referenciasAtivas) {
-            if (m.maxReferencias == 0) {
+            if (usarFotoMaker && arquivos.fotomakers.isEmpty()) {
+                erro = "Para manter o rosto das fotos com o modelo \"${m.nome}\", falta o PhotoMaker " +
+                    "(${FotoMaker.TAMANHO_TEXTO}, uma vez só). Toque em \"Baixar o PhotoMaker\" na parte " +
+                    "\"Pessoa de referência\". Ou desligue \"Usar as fotos\"."
+                return
+            }
+            if (m.maxReferencias == 0 && !usarFotoMaker) {
                 erro = "O modelo \"${m.nome}\" não consegue manter a mesma pessoa: ele só redesenha e muda o rosto. " +
                     "Para usar as fotos de referência, escolha um modelo de edição: FLUX.2 Klein, Qwen Image Edit " +
                     "ou FLUX.1 Kontext (veja \"Modelos que mantêm a pessoa\"). Ou desligue \"Usar as fotos\"."
@@ -1048,6 +1095,11 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         }
         erro = null
         salvarPreferencias()
+
+        if (usarFotoMaker) {
+            gerarComFotoMaker(m)
+            return
+        }
 
         val (w, h) = dimensoes()
         val ctxChaves = arrayListOf<String>()
@@ -1142,6 +1194,59 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
             mandar(ImagemService.MSG_GERAR, pedido)
         }
     }
+
+    /**
+     * Mesmo modelo (ex.: o do livro), com o rosto das fotos de referência pelo
+     * PhotoMaker. O modelo continua desenhando tudo do jeito do pedido.
+     */
+    private fun gerarComFotoMaker(m: ModeloImagem) {
+        val pm = arquivos.fotomakers.first()
+        val (w, h) = dimensoes()
+        val refsUsadas = PosicaoReferencia.entries.mapNotNull { referencias[it]?.takeIf { f -> f.exists() } }
+        val sementeUsada = if (semente >= 0) semente else (System.nanoTime() and 0x7fffffffL)
+        val ignorados = buildList {
+            if (fotoPartida != null) add("a foto de partida")
+            if (lote > 1) add("mais de uma imagem por vez")
+            if (altaDefinicao) add("a alta definição")
+            if (lorasEscolhidas.isNotEmpty()) add("as LoRAs")
+        }
+        if (ignorados.isNotEmpty()) {
+            aviso = "Com o PhotoMaker ficam de fora por enquanto: ${ignorados.joinToString()}."
+        }
+        val pedidoFinal = FotoMaker.pedidoComGatilho(estilo.aplicarPedido(prompt))
+        val negativoFinal = IdentidadeImagem.negativoComIdentidade(estilo.aplicarNegativo(negativo), prompt)
+        val roteiro = FotoMaker.roteiro(
+            largura = w, altura = h, passos = passos, cfg = cfg, semente = sementeUsada,
+            metodo = metodo, agenda = agenda, comprimir = comprimirPesos(), backend = backend(),
+        )
+        val meta = MetaImagem(
+            prompt = prompt.trim(), negativo = negativo.trim(), largura = w, altura = h,
+            passos = passos, cfg = cfg, semente = sementeUsada, metodo = metodo, modelo = m.nome + " + PhotoMaker",
+            forca = null, loras = emptyList(), estilo = estilo.name, agenda = agenda, altaDefinicao = false,
+        )
+        val pedido = Bundle().apply {
+            putString(ImagemService.K_DGL, roteiro)
+            putStringArrayList(ImagemService.K_DGL_NOMES, ArrayList(listOf("weights", "pm_path", "prompt", "negative")))
+            putStringArrayList(
+                ImagemService.K_DGL_VALORES,
+                ArrayList(listOf(m.uri.toString(), pm.uri.toString(), pedidoFinal, negativoFinal))
+            )
+            putStringArrayList(ImagemService.K_REFS, ArrayList(refsUsadas.map { it.absolutePath }))
+            putInt(ImagemService.K_NUCLEOS, threads)
+            putInt(ImagemService.K_LARGURA, w)
+            putInt(ImagemService.K_ALTURA, h)
+            putString(ImagemService.K_META, meta.paraJson())
+        }
+        previa = null
+        viewModelScope.launch {
+            liberarConversa()
+            estado = EstadoGeracao.CarregandoModelo
+            mandar(ImagemService.MSG_GERAR, pedido)
+        }
+    }
+
+    /** Baixa o PhotoMaker para a pasta de modelos. */
+    fun baixarFotoMaker() = baixarPorLink(FotoMaker.URL, FotoMaker.NOME_ARQUIVO)
 
     private suspend fun liberarConversa() {
         if (!ImagemModo.ativo.value) {
@@ -1256,6 +1361,9 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
                 if (novo == null) {
                     erro = "O modelo de conversa demorou demais para melhorar o pedido. " +
                         "Tente um modelo mais leve ou gere sem melhorar."
+                } else if (pareceRecusa(novo)) {
+                    // O modelo de conversa não quis reescrever: mantém o pedido de quem escreveu.
+                    aviso = "O modelo de conversa não quis reescrever esse pedido. Mantive o seu texto como estava."
                 } else {
                     promptAnterior = original
                     prompt = novo
@@ -1283,6 +1391,18 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun melhorarEGerar() = melhorarPedido(depois = { gerar() })
+
+    /** A resposta do "Melhorar pedido" é uma recusa em vez de um pedido de imagem? */
+    private fun pareceRecusa(t: String): Boolean {
+        val n = java.text.Normalizer.normalize(t.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+        val marcas = listOf(
+            "nao posso", "nao consigo atender", "nao e possivel", "diretrizes", "fui programad",
+            "i can't", "i cannot", "i can not", "i'm sorry", "i am sorry", "as an ai", "guidelines",
+            "i'm not able", "i am not able", "i won't", "against my", "not appropriate",
+        )
+        return marcas.any { it in n }
+    }
 
     fun desfazerMelhoria() {
         promptAnterior?.let { prompt = it }
@@ -1408,9 +1528,13 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         salvarPreferencias()
+        val trabalhando = estado != EstadoGeracao.Parado
         desligar()
-        // Devolve a memória para a conversa e recarrega o modelo de texto.
-        ImagemModo.ativo.value = false
+        ImagemModo.telasAbertas.decrementAndGet()
+        // Devolve a memória para a conversa e recarrega o modelo de texto. Se uma
+        // imagem ainda está sendo feita, a conversa só volta quando ela terminar
+        // (o motor avisa: ImagemService.ACAO_IMAGEM_LIVRE).
+        if (!trabalhando) ImagemModo.ativo.value = false
         super.onCleared()
     }
 

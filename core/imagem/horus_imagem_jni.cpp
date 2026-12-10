@@ -49,6 +49,9 @@ std::atomic<int64_t> g_total{0};
 std::atomic<int> g_image_index{0};  // qual imagem do lote está sendo feita (1..n)
 std::atomic<int> g_batch{1};
 
+// Roteiro DGL em execução (PhotoMaker), para poder cancelar.
+std::atomic<sd_dgl_ctx_t*> g_dgl{nullptr};
+
 std::mutex g_prev_mutex;
 std::vector<jint> g_preview;  // [w, h, pixels ARGB...]
 std::atomic<int64_t> g_preview_version{0};
@@ -544,6 +547,93 @@ Java_com_druk_imagem_SdNative_nativePreview(JNIEnv* env, jclass) {
     jintArray arr = env->NewIntArray(static_cast<jsize>(g_preview.size()));
     if (arr) env->SetIntArrayRegion(arr, 0, static_cast<jsize>(g_preview.size()), g_preview.data());
     return arr;
+}
+
+// Roda um roteiro DGL (usado pelo PhotoMaker: manter o rosto com modelos SDXL).
+// As entradas são textos com nome (os parâmetros de fn main). O roteiro
+// devolve { image = ... }. Retorna [1, w, h, pixels...] ou null.
+JNIEXPORT jintArray JNICALL
+Java_com_druk_imagem_SdNative_nativeDgl(JNIEnv* env, jclass, jstring jScript, jobjectArray jNames,
+                                        jobjectArray jValues, jint nThreads) {
+    sd_set_log_callback(log_cb, nullptr, false);
+    clear_errors();
+    g_stage.store(1);
+    g_done.store(0);
+    g_total.store(0);
+    g_image_index.store(1);
+    g_batch.store(1);
+
+    const std::string script = to_std(env, jScript);
+    const std::vector<std::string> names = to_vec(env, jNames);
+    const std::vector<std::string> values = to_vec(env, jValues);
+    if (names.size() != values.size()) {
+        set_error_text("lista de entradas com tamanho errado");
+        g_stage.store(0);
+        return nullptr;
+    }
+
+    // "once": solta os modelos no fim de cada execução (devolve a memória).
+    sd_dgl_ctx_t* dgl = sd_dgl_ctx_create_once();
+    if (!dgl) {
+        set_error_text("não consegui criar o contexto do PhotoMaker");
+        g_stage.store(0);
+        return nullptr;
+    }
+    if (nThreads > 0) sd_dgl_ctx_set(dgl, "n_threads", std::to_string(nThreads).c_str());
+    sd_progress_options_t popts{};
+    popts.console_progress = false;
+    if (sd_dgl_ctx_set_progress_callback(dgl, progress_cb, nullptr, &popts) != SD_STATUS_OK) {
+        sd_dgl_ctx_set_progress_callback(dgl, progress_cb, nullptr, nullptr);
+    }
+
+    std::vector<sd_dgl_input_t> inputs(names.size());
+    for (size_t i = 0; i < names.size(); ++i) {
+        inputs[i].name = names[i].c_str();
+        inputs[i].kind = SD_DGL_INPUT_STRING;
+        inputs[i].value.string = values[i].c_str();
+    }
+
+    g_dgl.store(dgl);
+    sd_dgl_result_t* result = nullptr;
+    sd_status_t st = sd_dgl_run(dgl, script.c_str(), inputs.empty() ? nullptr : inputs.data(), inputs.size(), &result);
+    g_dgl.store(nullptr);
+
+    if (st != SD_STATUS_OK || !result) {
+        if (st == SD_STATUS_CANCELLED) {
+            set_error_text("cancelado");
+        } else {
+            set_error("falha no PhotoMaker", st);
+        }
+        if (result) sd_dgl_result_free(result);
+        sd_dgl_ctx_free(dgl);
+        g_stage.store(0);
+        return nullptr;
+    }
+
+    g_stage.store(3);
+    std::vector<jint> one;
+    const bool ok = tensor_to_argb(sd_dgl_result_tensor(result, "image"), one);
+    sd_dgl_result_free(result);
+    sd_dgl_ctx_free(dgl);
+    if (!ok) {
+        set_error_text("o PhotoMaker não devolveu a imagem");
+        g_stage.store(0);
+        return nullptr;
+    }
+    std::vector<jint> out;
+    out.reserve(one.size() + 1);
+    out.push_back(1);
+    out.insert(out.end(), one.begin(), one.end());
+    jintArray arr = env->NewIntArray(static_cast<jsize>(out.size()));
+    if (arr) env->SetIntArrayRegion(arr, 0, static_cast<jsize>(out.size()), out.data());
+    g_stage.store(0);
+    return arr;
+}
+
+JNIEXPORT void JNICALL
+Java_com_druk_imagem_SdNative_nativeCancelDgl(JNIEnv*, jclass) {
+    sd_dgl_ctx_t* dgl = g_dgl.load();
+    if (dgl) sd_dgl_ctx_cancel(dgl);
 }
 
 JNIEXPORT void JNICALL

@@ -38,8 +38,10 @@ import java.util.Locale
  * Se o stable-diffusion.cpp travar ou faltar memória, só este processo morre:
  * a tela mostra o erro e o resto do Hórus continua funcionando. Durante a
  * geração ele fica em primeiro plano (notificação), para o Android não o
- * fechar se você sair do app. Ao sair da tela, o processo é encerrado e a
- * memória volta inteira.
+ * fechar se você sair do app. Se a tela fechar no meio (você abriu outro app,
+ * o Android fechou a tela para economizar), o trabalho continua até o fim:
+ * a imagem é salva, a notificação avisa, e só então o processo se encerra.
+ * Sem trabalho em andamento, sair da tela encerra o processo na hora.
  *
  * Opções chegam como listas de chave/valor. Valores que começam com
  * "content://" ou "file://" são arquivos: o serviço abre e troca pelo
@@ -56,11 +58,15 @@ class ImagemService : Service() {
         const val MSG_GERAR = 1
         const val MSG_CANCELAR = 2
         const val MSG_AMPLIAR = 3
+        /** A tela (de novo) aberta pede para receber o andamento do trabalho atual. */
+        const val MSG_REGISTRAR = 4
 
         const val MSG_PROGRESSO = 10
         const val MSG_PRONTO = 11
         const val MSG_ERRO = 12
         const val MSG_PREVIA = 13
+        /** Resposta ao MSG_REGISTRAR: não há trabalho em andamento. */
+        const val MSG_OCIOSO = 14
 
         const val K_CTX_CHAVES = "ctx_chaves"
         const val K_CTX_VALORES = "ctx_valores"
@@ -74,6 +80,11 @@ class ImagemService : Service() {
         const val K_META = "meta"
         const val K_IMAGEM = "imagem"
         const val K_REFS = "referencias"
+        /** PhotoMaker: roteiro DGL, nomes e valores das entradas, núcleos. */
+        const val K_DGL = "dgl_roteiro"
+        const val K_DGL_NOMES = "dgl_nomes"
+        const val K_DGL_VALORES = "dgl_valores"
+        const val K_NUCLEOS = "nucleos"
 
         const val K_ETAPA = "etapa"
         const val K_FEITO = "feito"
@@ -84,6 +95,21 @@ class ImagemService : Service() {
         const val K_SEGUNDOS = "segundos"
         const val K_MENSAGEM = "mensagem"
         const val K_ARQUIVO_PREVIA = "arquivo_previa"
+
+        /** Aviso para a conversa: o motor de imagem terminou e liberou a memória. */
+        const val ACAO_IMAGEM_LIVRE = "com.druk.lmplayground.IMAGEM_LIVRE"
+
+        /** Arquivo "batimento": existe e é recente enquanto há trabalho em andamento. */
+        fun arquivoTrabalhando(ctx: Context): File = File(ctx.filesDir, "imagem_trabalhando")
+
+        /** Há uma imagem sendo feita agora (mesmo com a tela fechada)? */
+        fun trabalhando(ctx: Context): Boolean {
+            val f = arquivoTrabalhando(ctx)
+            return f.exists() && System.currentTimeMillis() - f.lastModified() < 30_000
+        }
+
+        /** Imagens que ficaram prontas com a tela fechada (a tela mostra ao abrir). */
+        fun arquivoProntoFora(ctx: Context): File = File(ctx.filesDir, "imagem_pronta_fora.txt")
 
         fun pastaImagens(ctx: Context): File =
             File(ctx.filesDir, "imagens").apply { mkdirs() }
@@ -102,6 +128,10 @@ class ImagemService : Service() {
     private val abertos = mutableListOf<ParcelFileDescriptor>()
     @Volatile private var ocupado = false
     @Volatile private var clientes = 0
+    /** A tela fechou no meio do trabalho: encerrar o processo quando terminar. */
+    @Volatile private var fecharAoTerminar = false
+    @Volatile private var ultimaFalha: String? = null
+    private var travaCpu: android.os.PowerManager.WakeLock? = null
 
     private val recebedor = Messenger(object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
@@ -124,6 +154,22 @@ class ImagemService : Service() {
                 MSG_CANCELAR -> {
                     val h = handle
                     if (h != 0L && SdNative.disponivel) SdNative.nativeCancel(h)
+                    if (SdNative.disponivel) try { SdNative.nativeCancelDgl() } catch (_: Throwable) {}
+                }
+                MSG_REGISTRAR -> {
+                    if (ocupado) {
+                        respostaAtual = resposta
+                        val p = try { SdNative.nativeProgress() } catch (_: Throwable) { null }
+                        responder(resposta, MSG_PROGRESSO, Bundle().apply {
+                            putInt(K_ETAPA, (p?.get(0)?.toInt() ?: 1).coerceAtLeast(1))
+                            putLong(K_FEITO, p?.get(1) ?: 0)
+                            putLong(K_TOTAL, p?.get(2) ?: 0)
+                            putInt(K_INDICE, (p?.get(3)?.toInt() ?: 1).coerceAtLeast(1))
+                            putInt(K_LOTE, (p?.get(4)?.toInt() ?: 1).coerceAtLeast(1))
+                        })
+                    } else {
+                        responder(resposta, MSG_OCIOSO, Bundle())
+                    }
                 }
             }
         }
@@ -140,22 +186,65 @@ class ImagemService : Service() {
 
     override fun onBind(intent: Intent?): IBinder {
         clientes++
+        fecharAoTerminar = false
         return recebedor.binder
+    }
+
+    override fun onRebind(intent: Intent?) {
+        clientes++
+        fecharAoTerminar = false
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         clientes = 0
-        // Ninguém mais usando a tela: libera tudo e encerra o processo.
-        val h = handle
-        if (h != 0L && ocupado) SdNative.nativeCancel(h)
+        respostaAtual = null
+        if (ocupado) {
+            // A tela fechou no meio: termina a imagem, avisa e só então encerra.
+            fecharAoTerminar = true
+            return true
+        }
+        // Ninguém mais usando a tela e nada em andamento: libera tudo e encerra o processo.
+        encerrarProcesso()
+        return true
+    }
+
+    private fun encerrarProcesso() {
         trabalhoHandler.post {
             liberarModelo()
             principal.post {
+                if (clientes > 0) return@post
                 stopSelf()
                 Process.killProcess(Process.myPid())
             }
         }
-        return false
+    }
+
+    /** Começo de um trabalho: batimento, CPU acordada mesmo com a tela apagada. */
+    private fun comecarTrabalho() {
+        ultimaFalha = null
+        try { arquivoTrabalhando(this).writeText(System.currentTimeMillis().toString()) } catch (_: Throwable) {}
+        try {
+            val pm = getSystemService(android.os.PowerManager::class.java)
+            travaCpu = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "horus:imagem").apply {
+                setReferenceCounted(false)
+                acquire(3 * 60 * 60 * 1000L)
+            }
+        } catch (_: Throwable) {}
+    }
+
+    /** Fim de um trabalho (deu certo ou não). */
+    private fun terminarTrabalho() {
+        try { travaCpu?.let { if (it.isHeld) it.release() } } catch (_: Throwable) {}
+        travaCpu = null
+        try { arquivoTrabalhando(this).delete() } catch (_: Throwable) {}
+        ocupado = false
+        // Avisa a conversa (outro processo) que pode recarregar o modelo de texto.
+        try { sendBroadcast(Intent(ACAO_IMAGEM_LIVRE).setPackage(packageName)) } catch (_: Throwable) {}
+        if (fecharAoTerminar && clientes == 0) encerrarProcesso()
+    }
+
+    private fun batimento() {
+        try { arquivoTrabalhando(this).setLastModified(System.currentTimeMillis()) } catch (_: Throwable) {}
     }
 
     override fun onDestroy() {
@@ -322,7 +411,6 @@ class ImagemService : Service() {
         }
         val parcial = File(pasta, destino.name + ".parcial")
         parcial.delete()
-        val resposta = respostaAtual
         java.io.FileInputStream(pfd.fileDescriptor).use { entrada ->
             entrada.channel.position(0)
             parcial.outputStream().use { saida ->
@@ -337,7 +425,8 @@ class ImagemService : Service() {
                     val agora = System.currentTimeMillis()
                     if (agora - ultimoAviso > 400) {
                         ultimoAviso = agora
-                        responder(resposta, MSG_PROGRESSO, Bundle().apply {
+                        batimento()
+                        responder(respostaAtual, MSG_PROGRESSO, Bundle().apply {
                             putInt(K_ETAPA, 5)
                             putLong(K_FEITO, copiado)
                             putLong(K_TOTAL, tamanho)
@@ -360,9 +449,13 @@ class ImagemService : Service() {
         return destino.absolutePath
     }
 
-    private fun relogio(resposta: Messenger?, rotulo: () -> String): Runnable = object : Runnable {
+    private fun relogio(@Suppress("UNUSED_PARAMETER") inicial: Messenger?, rotulo: () -> String): Runnable = object : Runnable {
         var versaoPrevia = -1L
+        var contador = 0
         override fun run() {
+            if (++contador % 10 == 0) batimento()
+            // A tela pode ter fechado ou aberto de novo: manda para quem estiver ligado agora.
+            val resposta = respostaAtual
             val p = try { SdNative.nativeProgress() } catch (_: Throwable) { null }
             if (p != null) {
                 responder(resposta, MSG_PROGRESSO, Bundle().apply {
@@ -463,6 +556,7 @@ class ImagemService : Service() {
 
     private fun gerar(dados: Bundle, resposta: Messenger?) {
         respostaAtual = resposta
+        comecarTrabalho()
         val inicio = System.currentTimeMillis()
         var rotuloAtual = "Preparando…"
         val tique = relogio(resposta) { rotuloAtual }
@@ -471,11 +565,22 @@ class ImagemService : Service() {
         try {
             val erroCarga = SdNative.erroDeCarga
             if (erroCarga != null) {
-                falhar(resposta, "O motor de imagem não está disponível neste celular ($erroCarga).")
+                falhar(respostaAtual, "O motor de imagem não está disponível neste celular ($erroCarga).")
                 return
             }
             entrarPrimeiroPlano("Carregando o modelo…")
             principal.post(tique)
+
+            val roteiro = dados.getString(K_DGL)
+            if (roteiro != null) {
+                rotuloAtual = "Desenhando com o rosto das fotos…"
+                val px = gerarFotoMaker(dados, roteiro, loraAbertas) ?: return
+                rotuloAtual = "Salvando…"
+                val caminhos = salvarImagens(px, dados.getString(K_META))
+                concluir(caminhos, inicio)
+                sucesso = true
+                return
+            }
 
             val ctxChaves = dados.getStringArrayList(K_CTX_CHAVES) ?: arrayListOf()
             val ctxValores = dados.getStringArrayList(K_CTX_VALORES) ?: arrayListOf()
@@ -484,13 +589,13 @@ class ImagemService : Service() {
             if (handle == 0L || assinaturaCarregada != assinatura) {
                 liberarModelo()
                 rotuloAtual = "Carregando o modelo…"
-                responder(resposta, MSG_PROGRESSO, Bundle().apply { putInt(K_ETAPA, 1) })
+                responder(respostaAtual, MSG_PROGRESSO, Bundle().apply { putInt(K_ETAPA, 1) })
                 val valores = ctxValores.map { resolver(it, abertos) }
                 val h = SdNative.nativeCreate(ctxChaves.toTypedArray(), valores.toTypedArray())
                 if (h == 0L) {
                     val erro = SdNative.nativeLastError()
                     liberarModelo()
-                    falhar(resposta, "Não consegui carregar o modelo. $erro".trim())
+                    falhar(respostaAtual, "Não consegui carregar o modelo. $erro".trim())
                     return
                 }
                 handle = h
@@ -507,13 +612,13 @@ class ImagemService : Service() {
             val altura = dados.getInt(K_ALTURA, 512)
             val foto = dados.getString(K_FOTO)?.let { lerFoto(it, largura, altura) }
             if (dados.getString(K_FOTO) != null && foto == null) {
-                falhar(resposta, "Não consegui ler a foto de partida.")
+                falhar(respostaAtual, "Não consegui ler a foto de partida.")
                 return
             }
 
             val refs = dados.getStringArrayList(K_REFS)?.takeIf { it.isNotEmpty() }?.let { lerReferencias(it) }
             if (dados.getStringArrayList(K_REFS)?.isNotEmpty() == true && refs == null) {
-                falhar(resposta, "Não consegui ler as fotos de referência.")
+                falhar(respostaAtual, "Não consegui ler as fotos de referência.")
                 return
             }
 
@@ -531,33 +636,94 @@ class ImagemService : Service() {
             )
             if (px == null || px.size < 3) {
                 val erro = SdNative.nativeLastError()
-                falhar(resposta, if (erro == "cancelado") "Cancelado." else "Não consegui gerar a imagem. $erro".trim())
+                falhar(respostaAtual, if (erro == "cancelado") "Cancelado." else "Não consegui gerar a imagem. $erro".trim())
                 return
             }
             rotuloAtual = "Salvando…"
             val caminhos = salvarImagens(px, dados.getString(K_META))
-            val segundos = (System.currentTimeMillis() - inicio) / 1000
-            responder(resposta, MSG_PRONTO, Bundle().apply {
-                putStringArrayList(K_CAMINHOS, caminhos)
-                putLong(K_SEGUNDOS, segundos)
-            })
+            concluir(caminhos, inicio)
             sucesso = true
-            sairPrimeiroPlano(if (segundos > 20) "Imagem pronta! Toque para ver." else null)
         } catch (t: Throwable) {
             Log.e(TAG, "falha na geração", t)
-            falhar(resposta, "Erro: ${t.message ?: t.javaClass.simpleName}")
+            falhar(respostaAtual, "Erro: ${t.message ?: t.javaClass.simpleName}")
         } finally {
             principal.removeCallbacks(tique)
             loraAbertas.forEach { try { it.close() } catch (_: Throwable) {} }
-            if (!sucesso) sairPrimeiroPlano(null)
-            ocupado = false
+            if (!sucesso) sairPrimeiroPlano(avisoDeFalha())
+            terminarTrabalho()
         }
+    }
+
+    /** Imagem pronta: entrega para a tela ou, se ela fechou, deixa guardada e avisa. */
+    private fun concluir(caminhos: ArrayList<String>, inicio: Long) {
+        val segundos = (System.currentTimeMillis() - inicio) / 1000
+        val semTela = clientes == 0 || respostaAtual == null
+        if (semTela) {
+            try { arquivoProntoFora(this).writeText(caminhos.joinToString("\n") + "\n" + segundos) } catch (_: Throwable) {}
+        }
+        responder(respostaAtual, MSG_PRONTO, Bundle().apply {
+            putStringArrayList(K_CAMINHOS, caminhos)
+            putLong(K_SEGUNDOS, segundos)
+        })
+        sairPrimeiroPlano(if (semTela || segundos > 20) "Imagem pronta! Toque para ver." else null)
+    }
+
+    /** Com a tela fechada, a falha também vira aviso (senão ninguém fica sabendo). */
+    private fun avisoDeFalha(): String? {
+        val f = ultimaFalha ?: return null
+        if (f == "Cancelado.") return null
+        return if (clientes == 0 || respostaAtual == null) "Não consegui terminar a imagem: $f" else null
+    }
+
+    /**
+     * PhotoMaker (rosto das fotos com modelo SDXL). Solta o modelo comum para
+     * caber na memória, prepara as fotos (quadradas, 512) numa pasta e roda o roteiro.
+     */
+    private fun gerarFotoMaker(dados: Bundle, roteiro: String, abertos: MutableList<ParcelFileDescriptor>): IntArray? {
+        liberarModelo()
+        val nomes = ArrayList(dados.getStringArrayList(K_DGL_NOMES) ?: arrayListOf())
+        val valores = ArrayList((dados.getStringArrayList(K_DGL_VALORES) ?: arrayListOf()).map { resolver(it, abertos) })
+        val refs = dados.getStringArrayList(K_REFS) ?: arrayListOf()
+        if (refs.isEmpty()) {
+            falhar(respostaAtual, "Coloque pelo menos uma foto do rosto em \"Pessoa de referência\".")
+            return null
+        }
+        val pasta = File(cacheDir, "photomaker_fotos").apply { deleteRecursively(); mkdirs() }
+        refs.forEachIndexed { i, caminho ->
+            val o = BitmapFactory.decodeFile(caminho) ?: return@forEachIndexed
+            // Recorte quadrado do centro (o rosto costuma estar no meio), 512x512.
+            val lado = minOf(o.width, o.height)
+            val x = (o.width - lado) / 2
+            val y = (o.height - lado) / 2
+            val quadrado = Bitmap.createBitmap(o, x, y, lado, lado)
+            val final = Bitmap.createScaledBitmap(quadrado, 512, 512, true)
+            File(pasta, "ref_%02d.png".format(i)).outputStream().use { final.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            if (final !== quadrado) final.recycle()
+            if (quadrado !== o) quadrado.recycle()
+            o.recycle()
+        }
+        if (pasta.listFiles().isNullOrEmpty()) {
+            falhar(respostaAtual, "Não consegui ler as fotos de referência.")
+            return null
+        }
+        val pos = nomes.indexOf("image_dir")
+        if (pos >= 0) valores[pos] = pasta.absolutePath else { nomes += "image_dir"; valores += pasta.absolutePath }
+        responder(respostaAtual, MSG_PROGRESSO, Bundle().apply { putInt(K_ETAPA, 1) })
+        val px = SdNative.nativeDgl(roteiro, nomes.toTypedArray(), valores.toTypedArray(), dados.getInt(K_NUCLEOS, 4))
+        pasta.deleteRecursively()
+        if (px == null || px.size < 3) {
+            val erro = SdNative.nativeLastError()
+            falhar(respostaAtual, if (erro == "cancelado") "Cancelado." else "Não consegui gerar com o PhotoMaker. $erro".trim())
+            return null
+        }
+        return px
     }
 
     // ---------- ampliar ----------
 
     private fun ampliar(dados: Bundle, resposta: Messenger?) {
         respostaAtual = resposta
+        comecarTrabalho()
         val inicio = System.currentTimeMillis()
         val tique = relogio(resposta) { "Ampliando…" }
         val arquivos = mutableListOf<ParcelFileDescriptor>()
@@ -565,11 +731,11 @@ class ImagemService : Service() {
         try {
             val erroCarga = SdNative.erroDeCarga
             if (erroCarga != null) {
-                falhar(resposta, "O motor de imagem não está disponível neste celular ($erroCarga).")
+                falhar(respostaAtual, "O motor de imagem não está disponível neste celular ($erroCarga).")
                 return
             }
-            val caminho = dados.getString(K_IMAGEM) ?: return falhar(resposta, "Nenhuma imagem escolhida.")
-            val bmp = BitmapFactory.decodeFile(caminho) ?: return falhar(resposta, "Não consegui ler a imagem.")
+            val caminho = dados.getString(K_IMAGEM) ?: return falhar(respostaAtual, "Nenhuma imagem escolhida.")
+            val bmp = BitmapFactory.decodeFile(caminho) ?: return falhar(respostaAtual, "Não consegui ler a imagem.")
             val w = bmp.width
             val h = bmp.height
             val px = IntArray(w * h)
@@ -585,7 +751,7 @@ class ImagemService : Service() {
             val valores = (dados.getStringArrayList(K_CTX_VALORES) ?: arrayListOf()).map { resolver(it, arquivos) }
             val out = SdNative.nativeUpscale(chaves.toTypedArray(), valores.toTypedArray(), px, w, h)
             if (out == null || out.size < 3) {
-                falhar(resposta, "Não consegui ampliar. ${SdNative.nativeLastError()}".trim())
+                falhar(respostaAtual, "Não consegui ampliar. ${SdNative.nativeLastError()}".trim())
                 return
             }
             val res = IntArray(out.size + 1)
@@ -593,24 +759,21 @@ class ImagemService : Service() {
             System.arraycopy(out, 0, res, 1, out.size)
             val meta = File(caminho.removeSuffix(".png") + ".json").takeIf { it.exists() }?.readText()
             val caminhos = salvarImagens(res, meta?.let { MetaImagem.marcarAmpliada(it, out[0], out[1]) })
-            responder(resposta, MSG_PRONTO, Bundle().apply {
-                putStringArrayList(K_CAMINHOS, caminhos)
-                putLong(K_SEGUNDOS, (System.currentTimeMillis() - inicio) / 1000)
-            })
+            concluir(caminhos, inicio)
             sucesso = true
-            sairPrimeiroPlano(null)
         } catch (t: Throwable) {
             Log.e(TAG, "falha ao ampliar", t)
-            falhar(resposta, "Erro ao ampliar: ${t.message ?: t.javaClass.simpleName}")
+            falhar(respostaAtual, "Erro ao ampliar: ${t.message ?: t.javaClass.simpleName}")
         } finally {
             principal.removeCallbacks(tique)
             arquivos.forEach { try { it.close() } catch (_: Throwable) {} }
-            if (!sucesso) sairPrimeiroPlano(null)
-            ocupado = false
+            if (!sucesso) sairPrimeiroPlano(avisoDeFalha())
+            terminarTrabalho()
         }
     }
 
     private fun falhar(resposta: Messenger?, mensagem: String) {
+        ultimaFalha = mensagem
         responder(resposta, MSG_ERRO, Bundle().apply { putString(K_MENSAGEM, mensagem) })
     }
 }

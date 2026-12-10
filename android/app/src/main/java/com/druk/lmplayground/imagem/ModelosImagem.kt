@@ -21,6 +21,8 @@ enum class TipoArquivoImagem(val rotulo: String) {
     LORA("LoRA"),
     CODIFICADOR("Codificador de texto"),
     AMPLIADOR("Ampliador"),
+    /** PhotoMaker: mantém o rosto das fotos de referência em modelos SDXL. */
+    FOTOMAKER("PhotoMaker (rosto)"),
 }
 
 /** Um arquivo de imagem encontrado na pasta de modelos. */
@@ -77,6 +79,7 @@ data class ArquivosImagem(val todos: List<ModeloImagem>) {
     val loras get() = todos.filter { it.tipo == TipoArquivoImagem.LORA }
     val codificadores get() = todos.filter { it.tipo == TipoArquivoImagem.CODIFICADOR }
     val ampliadores get() = todos.filter { it.tipo == TipoArquivoImagem.AMPLIADOR }
+    val fotomakers get() = todos.filter { it.tipo == TipoArquivoImagem.FOTOMAKER }
     val bytesTotal get() = todos.sumOf { it.tamanhoBytes }
 }
 
@@ -280,13 +283,16 @@ object ModelosImagem {
      * (FLUX.2 dev). Outros modelos de conversa (ex.: Qwen3 0.6B) ficam de fora.
      */
     private fun ehCodificadorDeTexto(n: String): Boolean =
-        !n.contains("embed") && !n.contains("image") && (
+        !n.contains("embed") && !n.contains("image") &&
+            // Qwen3.5 / Qwen3.6 são modelos de conversa, não o Qwen3 que o Klein usa.
+            !Regex("""qwen3[._]\d""").containsMatchIn(n) && (
             Regex("""qwen3.*?(^|[^0-9.])(4b|8b)""").containsMatchIn(n) ||
                 Regex("""qwen2[._-]?5[._-]?vl""").containsMatchIn(n) ||
                 "mistral-small" in n || "mistral_small" in n
             )
 
     private fun pistaDoNome(n: String): TipoArquivoImagem? = when {
+        "photomaker" in n || "photo_maker" in n || "photo-maker" in n -> TipoArquivoImagem.FOTOMAKER
         "esrgan" in n || "upscal" in n || "ampliad" in n || Regex("""(^|[^0-9])[24]x[_\-.]|x[24]plus""").containsMatchIn(n) ->
             TipoArquivoImagem.AMPLIADOR
         "lora" in n -> TipoArquivoImagem.LORA
