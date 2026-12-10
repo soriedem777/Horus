@@ -401,9 +401,9 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
      * Baixa um modelo por link direto (Hugging Face, Civitai, etc.) para a
      * pasta de modelos, com notificação de progresso.
      */
-    fun baixarPorLink(link: String, nomeDado: String) {
+    fun baixarPorLink(link: String, nomeDado: String, destino: Uri? = null) {
         val ctx = getApplication<Application>()
-        val pasta = com.druk.lmplayground.storage.StoragePreferences(ctx).modelStorageUri
+        val pasta = destino ?: com.druk.lmplayground.storage.StoragePreferences(ctx).modelStorageUri
             ?: run { erro = "Escolha primeiro a pasta de modelos (Configurações → Modelos)."; return }
         var url = link.trim()
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
@@ -720,6 +720,21 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         downloadTrabalho?.let { wm.cancelUniqueWork(it) }
         downloadNome?.let { wm.cancelUniqueWork("imagem_download_$it") }
     }
+
+    /** Baixa o modelo do livro para a pasta interna do app (o motor lê direto, sem cópia). */
+    fun baixarModeloDoLivro() {
+        val ctx = getApplication<Application>()
+        val pasta = ModelosImagem.pastaInterna(ctx)
+        val livre = android.os.StatFs(pasta.absolutePath).availableBytes
+        if (livre < MODELO_DO_LIVRO.tamanho + 300L * 1024 * 1024) {
+            erro = "Falta espaço: o modelo do livro tem ${gb(MODELO_DO_LIVRO.tamanho)} e há ${gb(livre)} livres."
+            return
+        }
+        baixarPorLink(MODELO_DO_LIVRO.url, MODELO_DO_LIVRO.arquivo, Uri.fromFile(pasta))
+    }
+
+    fun modeloDoLivroBaixado(): ModeloImagem? =
+        arquivos.modelos.firstOrNull { it.nome == MODELO_DO_LIVRO.arquivo }
 
     fun escolherModelo(m: ModeloImagem) {
         val mudou = modeloEscolhido?.nome != m.nome

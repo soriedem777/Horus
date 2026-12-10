@@ -146,6 +146,7 @@ fun ImagemScreen(
                     Aviso("A geração de imagem precisa de um celular ARM 64 bits. Este aparelho não é compatível.")
                 }
                 SeletorModelo(vm)
+                ModeloDoLivro(vm)
                 MeusArquivos(vm, onEscolherArquivo, onAdicionarPasta)
                 CampoPedido(vm)
                 PessoaReferencia(vm, onEscolherReferencia)
@@ -665,6 +666,42 @@ private fun Realismo(vm: ImagemViewModel) {
                     "Dicas: descreva luz e lugar (\"luz da janela\", \"fim de tarde\"), use poucas pessoas por imagem, " +
                         "formato retrato para pessoas e evite pedir texto escrito na imagem."
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModeloDoLivro(vm: ImagemViewModel) {
+    val baixado = vm.modeloDoLivroBaixado()
+    val emUso = baixado != null && vm.modeloEscolhido?.nome == baixado.nome
+    // Assim que terminar de baixar, já fica escolhido.
+    LaunchedEffect(baixado?.nome) {
+        val atual = vm.modeloEscolhido
+        if (baixado != null && !vm.ocupado && (atual == null || atual.nome == "diffusion_pytorch_model.safetensors")) {
+            vm.escolherModelo(baixado)
+        }
+    }
+    Cartao {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Rotulo("Modelo do livro")
+            Text(MODELO_DO_LIVRO.nome, color = TextoClaro, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            when {
+                emUso -> Explicacao("Em uso. Pronto para gerar as ilustrações.")
+                baixado != null -> OutlinedButton(
+                    onClick = { vm.escolherModelo(baixado) },
+                    enabled = !vm.ocupado,
+                    border = BorderStroke(1.dp, CianoFraco)
+                ) { Text("Usar o modelo do livro", color = Ciano) }
+                vm.downloadTexto != null -> Explicacao("Baixando… acompanhe a barra em \"Meus arquivos de modelo\".")
+                else -> {
+                    Explicacao(MODELO_DO_LIVRO.nota)
+                    OutlinedButton(
+                        onClick = { vm.baixarModeloDoLivro() },
+                        enabled = !vm.ocupado,
+                        border = BorderStroke(1.dp, CianoFraco)
+                    ) { Text("Baixar o modelo do livro (6,9 GB)", color = Ciano) }
+                }
             }
         }
     }

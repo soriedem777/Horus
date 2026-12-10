@@ -120,3 +120,16 @@ val MODELOS_REALISTAS = listOf(
         "Cores e detalhes melhores nos modelos SDXL. Coloque na pasta com \"vae\" no nome."
     ),
 )
+
+
+/** Modelo pré-definido para as ilustrações do livro (SDXL, arquivo único). */
+data class ModeloPredefinido(val nome: String, val arquivo: String, val url: String, val tamanho: Long, val nota: String)
+
+val MODELO_DO_LIVRO = ModeloPredefinido(
+    nome = "PornWorks Real v03 (SDXL)",
+    arquivo = "pornworksRealPornPhoto_v03.safetensors",
+    url = "https://huggingface.co/Manjushri/pornworks-real-porn-photo-realistic-nsfw-sdxl-and-pony-chekpoint/resolve/main/pornworksRealPornPhoto_v03.safetensors",
+    tamanho = 6_938_000_000L,
+    nota = "O mesmo modelo, em arquivo único (6,9 GB). Baixa para dentro do Hórus, sem cópia extra. " +
+        "Licença CreativeML OpenRAIL-M; confira a página original na Civitai antes de vender as imagens.",
+)

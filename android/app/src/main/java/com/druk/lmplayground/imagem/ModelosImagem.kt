@@ -151,6 +151,10 @@ object ModelosImagem {
 
     const val MARCA_PRONTO = "horus_pronto"
 
+    /** Modelos de arquivo único baixados pelo próprio Hórus (o motor lê direto daqui). */
+    fun pastaInterna(c: Context): File =
+        File(c.getExternalFilesDir(null) ?: c.filesDir, "modelos_internos").apply { mkdirs() }
+
     fun extensaoAceita(nome: String): Boolean = EXTENSOES.any { nome.lowercase().endsWith(it) }
 
     /**
@@ -210,6 +214,15 @@ object ModelosImagem {
             val nome = dir.name.substringAfter("__") + " (peças)"
             achados["pecas|" + dir.name] = ModeloImagem(nome, tamanho, Uri.fromFile(dir), TipoArquivoImagem.COMPLETO,
                 origem = "Baixado em peças", avulso = false)
+        }
+        // 3b) Modelos de arquivo único baixados para a pasta interna (ex.: modelo do livro)
+        pastaInterna(context).listFiles()?.filter { it.isFile }?.forEach { f ->
+            val nome = f.name
+            if (!extensaoAceita(nome) || f.length() < 1L * 1024 * 1024) return@forEach
+            if (File(f.parentFile, "$nome.part").exists()) return@forEach
+            val tipo = tipoEscolhido(context, Uri.fromFile(f)) ?: TipoArquivoImagem.COMPLETO
+            achados["interno|$nome"] = ModeloImagem(nome, f.length(), Uri.fromFile(f), tipo,
+                origem = "Baixado pelo Hórus", avulso = false)
         }
         // 4) Arquivos avulsos escolhidos no armazenamento
         for (a in arquivosExternos(context)) {
