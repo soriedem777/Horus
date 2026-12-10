@@ -66,7 +66,7 @@ void set_error(const std::string& where, sd_status_t status) {
     if (detail && *detail) {
         msg += ": ";
         msg += detail;
-        if (!g_last_log_error.empty() && g_last_log_error != detail)
+        if (!g_last_log_error.empty() && g_last_log_error.find(detail) == std::string::npos)
             msg += "\nMotivo do motor: " + g_last_log_error;
     } else if (!g_last_log_error.empty()) {
         msg += ": " + g_last_log_error;
@@ -90,7 +90,12 @@ void log_cb(enum sd_log_level_t level, const char* text, void*) {
         case SD_LOG_ERROR: {
             HLOG(HLOG_ERROR, "%s", line.c_str());
             std::lock_guard<std::mutex> lock(g_err_mutex);
-            g_last_log_error = line;
+            // guarda até 4 linhas de erro: a primeira costuma dizer qual peça falhou
+            if (g_last_log_error.empty()) {
+                g_last_log_error = line;
+            } else if (std::count(g_last_log_error.begin(), g_last_log_error.end(), '\n') < 3) {
+                g_last_log_error += "\n" + line;
+            }
             break;
         }
         case SD_LOG_WARN:
