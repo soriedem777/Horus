@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feat/isis-cerebro-grande
+      - feat/motor-novo-lfm3
 
 permissions:
   contents: write
@@ -85,8 +86,15 @@ jobs:
         APK="$(ls app/build/outputs/apk/debug/*arm64-v8a*.apk | head -1)"
         test -f "$APK"
         cp "$APK" horus-ia-arm64.apk
-        gh release delete horus-ultimo --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
-        gh release create horus-ultimo horus-ia-arm64.apk -R "$GITHUB_REPOSITORY" \
+        # A branch do motor novo publica num link próprio, para o link
+        # horus-ultimo continuar com a versão estável durante os testes.
+        if [ "$GITHUB_REF_NAME" = "feat/motor-novo-lfm3" ]; then
+          TAG=horus-teste-motor; TITULO="Hórus IA — teste do motor novo (LFM3)"
+        else
+          TAG=horus-ultimo; TITULO="Hórus IA — última versão"
+        fi
+        gh release delete "$TAG" --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+        gh release create "$TAG" horus-ia-arm64.apk -R "$GITHUB_REPOSITORY" \
           --target "$GITHUB_SHA" --prerelease \
-          --title "Hórus IA — última versão" \
+          --title "$TITULO" \
           --notes "APK de teste ($(echo "$GITHUB_SHA" | cut -c1-7)). Toque em horus-ia-arm64.apk para baixar e depois instale."

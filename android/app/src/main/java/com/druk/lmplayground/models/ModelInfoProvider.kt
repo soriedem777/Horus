@@ -245,6 +245,27 @@ object ModelInfoProvider {
             logoRes = R.drawable.logo_liquid,
             supportedLanguages = LFM3_LANGS
         ),
+        // Hórus: versões Q4_0 (QAD = treinadas para perder pouca qualidade em
+        // Q4_0). O llama.cpp reorganiza Q4_0 para os núcleos ARM, então rodam
+        // mais rápido no processador de celulares intermediários.
+        ModelInfo(
+            name = "LFM3 1.7B Rápido",
+            filename = "LFM3-1.7B-QAD-Q4_0.gguf",
+            remoteUri = Uri.parse("https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/main/LFM3-1.7B-QAD-Q4_0.gguf"),
+            releaseDate = LocalDate.parse("2026-10-27"),
+            description = "Liquid AI \u00B7 Q4_0 rápido para celular \u00B7 1.0Gb",
+            logoRes = R.drawable.logo_liquid,
+            supportedLanguages = LFM3_LANGS
+        ),
+        ModelInfo(
+            name = "LFM2.5 1.2B Rápido",
+            filename = "LFM2.5-1.2B-Instruct-QAD-Q4_0.gguf",
+            remoteUri = Uri.parse("https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF/resolve/main/LFM2.5-1.2B-Instruct-QAD-Q4_0.gguf"),
+            releaseDate = LocalDate.parse("2026-08-19"),
+            description = "Liquid AI \u00B7 Q4_0 rápido para celular \u00B7 696Mb",
+            logoRes = R.drawable.logo_liquid,
+            supportedLanguages = LFM25_LANGS
+        ),
         ModelInfo(
             name = "Ministral 3 3B Instruct",
             filename = "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
@@ -615,6 +636,7 @@ object ModelInfoProvider {
         "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
         "LFM2.5-350M-Q4_K_M.gguf",
         "LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
+        "LFM2.5-1.2B-Instruct-QAD-Q4_0.gguf",
         "LFM2.5-1.2B-Thinking-Q4_K_M.gguf",
         "LFM2.5-2.6B-Q4_K_M.gguf",
         "LFM2.5-VL-450M-Q4_K_M.gguf",
@@ -626,6 +648,7 @@ object ModelInfoProvider {
         "Spark-X2.5-4B-Q4_K_M.gguf",
         "Spark-X2.6-4B-Q4_K_M.gguf",
         "LFM3-1.7B-Q4_K_M.gguf",
+        "LFM3-1.7B-QAD-Q4_0.gguf",
         "LFM3-Omni-2B-Q4_K_M.gguf",
         "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
         "Ministral-3-3B-Reasoning-2512-Q4_K_M.gguf",
@@ -659,6 +682,7 @@ object ModelInfoProvider {
         "DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf",
         "LFM2.5-350M-Q4_K_M.gguf",
         "LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
+        "LFM2.5-1.2B-Instruct-QAD-Q4_0.gguf",
         "LFM2.5-1.2B-Thinking-Q4_K_M.gguf",
         "LFM2.5-2.6B-Q4_K_M.gguf",
         "LFM2.5-VL-450M-Q4_K_M.gguf",
@@ -670,6 +694,7 @@ object ModelInfoProvider {
         "Spark-X2.5-4B-Q4_K_M.gguf",
         "Spark-X2.6-4B-Q4_K_M.gguf",
         "LFM3-1.7B-Q4_K_M.gguf",
+        "LFM3-1.7B-QAD-Q4_0.gguf",
         "LFM3-Omni-2B-Q4_K_M.gguf",
         "granite-4.2-3b-Q4_K_M.gguf",
         "Ministral-3-3B-Reasoning-2512-Q4_K_M.gguf",
@@ -692,6 +717,7 @@ object ModelInfoProvider {
         // so the toggle would appear and do nothing.
         "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf" to ThinkingMode.NONE,
         "LFM2.5-1.2B-Instruct-Q4_K_M.gguf" to ThinkingMode.NONE,
+        "LFM2.5-1.2B-Instruct-QAD-Q4_0.gguf" to ThinkingMode.NONE,
         "LFM2.5-350M-Q4_K_M.gguf" to ThinkingMode.NONE,
         "LFM2.5-VL-450M-Q4_K_M.gguf" to ThinkingMode.NONE,
         "LFM2.5-VL-3B-Q4_K_M.gguf" to ThinkingMode.NONE,
@@ -719,6 +745,7 @@ object ModelInfoProvider {
         "Spark-X2.5-4B-Q4_K_M.gguf" to ThinkingMode.OPTIONAL,
         "Spark-X2.6-4B-Q4_K_M.gguf" to ThinkingMode.OPTIONAL,
         "LFM3-1.7B-Q4_K_M.gguf" to ThinkingMode.OPTIONAL,
+        "LFM3-1.7B-QAD-Q4_0.gguf" to ThinkingMode.OPTIONAL,
         "NVIDIA-Nemotron3-Nano-4B-Q4_K_M.gguf" to ThinkingMode.OPTIONAL,
     )
 
