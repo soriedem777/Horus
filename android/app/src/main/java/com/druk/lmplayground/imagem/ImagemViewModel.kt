@@ -1226,11 +1226,10 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         )
         val pedido = Bundle().apply {
             putString(ImagemService.K_DGL, roteiro)
-            putStringArrayList(ImagemService.K_DGL_NOMES, ArrayList(listOf("weights", "pm_path", "prompt", "negative")))
-            putStringArrayList(
-                ImagemService.K_DGL_VALORES,
-                ArrayList(listOf(m.uri.toString(), pm.uri.toString(), pedidoFinal, negativoFinal))
-            )
+            putStringArrayList(ImagemService.K_DGL_NOMES, ArrayList(FotoMaker.ENTRADAS))
+            putStringArrayList(ImagemService.K_DGL_VALORES, ArrayList(listOf(pedidoFinal, negativoFinal)))
+            putString(ImagemService.K_DGL_MODELO, m.uri.toString())
+            putString(ImagemService.K_DGL_FOTOMAKER, pm.uri.toString())
             putStringArrayList(ImagemService.K_REFS, ArrayList(refsUsadas.map { it.absolutePath }))
             putInt(ImagemService.K_NUCLEOS, threads)
             putInt(ImagemService.K_LARGURA, w)

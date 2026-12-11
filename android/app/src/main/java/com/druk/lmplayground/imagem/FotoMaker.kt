@@ -7,9 +7,10 @@ import java.util.Locale
  * comum (ex.: o modelo do livro). O modelo continua desenhando corpo, pose,
  * cenário e luz; o PhotoMaker só puxa o rosto para ficar parecido com as fotos.
  *
- * No stable-diffusion.cpp ele só funciona por roteiro DGL. O roteiro recebe os
- * textos (caminhos e pedidos) como entradas de `fn main`, então nada do pedido
- * precisa ser escapado dentro do código do roteiro.
+ * No stable-diffusion.cpp ele só funciona por roteiro DGL. Os pedidos entram
+ * como entradas de `fn main` (nada do texto precisa ser escapado). Os caminhos
+ * dos arquivos precisam estar escritos no próprio roteiro: o roteiro sai daqui
+ * com marcadores, e o serviço de imagem troca pelos caminhos de verdade.
  */
 object FotoMaker {
 
@@ -18,7 +19,15 @@ object FotoMaker {
     const val TAMANHO_TEXTO = "934 MB"
 
     /** Entradas de texto do roteiro, na ordem de `fn main`. */
-    val ENTRADAS = listOf("weights", "pm_path", "image_dir", "prompt", "negative")
+    val ENTRADAS = listOf("prompt", "negative")
+
+    /** Marcadores trocados pelos caminhos no serviço de imagem. */
+    const val MARCA_MODELO = "@@MODELO@@"
+    const val MARCA_FOTOMAKER = "@@FOTOMAKER@@"
+    const val MARCA_FOTOS = "@@FOTOS@@"
+
+    /** Texto seguro para ir entre aspas dentro do roteiro. */
+    fun literal(caminho: String): String = caminho.replace("\\", "\\\\").replace("\"", "\\\"")
 
     /**
      * O PhotoMaker precisa da palavra "img" logo depois da palavra da pessoa
@@ -61,13 +70,13 @@ object FotoMaker {
         val agendaOk = agenda.ifBlank { "discrete" }
         val passoRosto = (passos * inicioIdentidade / 100).coerceIn(0, (passos - 1).coerceAtLeast(0))
         return """
-fn main(weights, pm_path, image_dir, prompt, negative) {
-    base_unet = load_unet(weights, family = "sdxl", wtype = "$wtype", backend = "$backend")
-    text = load_text_encoder(weights, family = "sdxl", wtype = "$wtype")
-    vae = load_vae(weights, family = "sdxl", conv_scale = 0.03125, backend = "cpu")
-    photomaker = photomaker::load(pm_path, family = "sdxl")
-    unet = apply_lora(base_unet, load_lora(pm_path))
-    tokens = photomaker::encode_images(photomaker, image::load_dir(image_dir))
+fn main(prompt, negative) {
+    base_unet = load_unet("$MARCA_MODELO", family = "sdxl", wtype = "$wtype", backend = "$backend")
+    text = load_text_encoder("$MARCA_MODELO", family = "sdxl", wtype = "$wtype")
+    vae = load_vae("$MARCA_MODELO", family = "sdxl", conv_scale = 0.03125, backend = "cpu")
+    photomaker = photomaker::load("$MARCA_FOTOMAKER", family = "sdxl")
+    unet = apply_lora(base_unet, load_lora("$MARCA_FOTOMAKER"))
+    tokens = photomaker::encode_images(photomaker, image::load_dir("$MARCA_FOTOS"))
     conditions = photomaker::encode_prompt(text, prompt, tokens, width = $largura, height = $altura)
     identity = photomaker::apply(conditions.condition, photomaker, tokens, conditions.mask)
     plain_predictor = predictor(unet, conditions.plain)

@@ -84,6 +84,9 @@ class ImagemService : Service() {
         const val K_DGL = "dgl_roteiro"
         const val K_DGL_NOMES = "dgl_nomes"
         const val K_DGL_VALORES = "dgl_valores"
+        /** PhotoMaker: modelo e arquivo do PhotoMaker (content:// ou caminho). */
+        const val K_DGL_MODELO = "dgl_modelo"
+        const val K_DGL_FOTOMAKER = "dgl_fotomaker"
         const val K_NUCLEOS = "nucleos"
 
         const val K_ETAPA = "etapa"
@@ -682,7 +685,13 @@ class ImagemService : Service() {
     private fun gerarFotoMaker(dados: Bundle, roteiro: String, abertos: MutableList<ParcelFileDescriptor>): IntArray? {
         liberarModelo()
         val nomes = ArrayList(dados.getStringArrayList(K_DGL_NOMES) ?: arrayListOf())
-        val valores = ArrayList((dados.getStringArrayList(K_DGL_VALORES) ?: arrayListOf()).map { resolver(it, abertos) })
+        val valores = ArrayList(dados.getStringArrayList(K_DGL_VALORES) ?: arrayListOf())
+        val modelo = dados.getString(K_DGL_MODELO)?.let { resolver(it, abertos) }
+        val fotomaker = dados.getString(K_DGL_FOTOMAKER)?.let { resolver(it, abertos) }
+        if (modelo == null || fotomaker == null) {
+            falhar(respostaAtual, "Faltou o modelo ou o PhotoMaker.")
+            return null
+        }
         val refs = dados.getStringArrayList(K_REFS) ?: arrayListOf()
         if (refs.isEmpty()) {
             falhar(respostaAtual, "Coloque pelo menos uma foto do rosto em \"Pessoa de referência\".")
@@ -706,10 +715,13 @@ class ImagemService : Service() {
             falhar(respostaAtual, "Não consegui ler as fotos de referência.")
             return null
         }
-        val pos = nomes.indexOf("image_dir")
-        if (pos >= 0) valores[pos] = pasta.absolutePath else { nomes += "image_dir"; valores += pasta.absolutePath }
+        // O motor exige os caminhos escritos no próprio roteiro.
+        val roteiroFinal = roteiro
+            .replace(FotoMaker.MARCA_MODELO, FotoMaker.literal(modelo))
+            .replace(FotoMaker.MARCA_FOTOMAKER, FotoMaker.literal(fotomaker))
+            .replace(FotoMaker.MARCA_FOTOS, FotoMaker.literal(pasta.absolutePath))
         responder(respostaAtual, MSG_PROGRESSO, Bundle().apply { putInt(K_ETAPA, 1) })
-        val px = SdNative.nativeDgl(roteiro, nomes.toTypedArray(), valores.toTypedArray(), dados.getInt(K_NUCLEOS, 4))
+        val px = SdNative.nativeDgl(roteiroFinal, nomes.toTypedArray(), valores.toTypedArray(), dados.getInt(K_NUCLEOS, 4))
         pasta.deleteRecursively()
         if (px == null || px.size < 3) {
             val erro = SdNative.nativeLastError()
