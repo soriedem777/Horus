@@ -1210,10 +1210,16 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
                     else "$original\nStyle: ${estilo.dicaMelhoria}"
                 if (referenciasAtivas) pedidoComEstilo += "\n" + IdentidadeImagem.notaMelhoria(original)
                 val novo = f(pedidoComEstilo, religar)
-                promptAnterior = original
-                prompt = novo
-                salvarPreferencias()
-                ok = true
+                if (pareceRecusa(novo)) {
+                    // O modelo de conversa recusou: não cola a recusa no lugar do pedido.
+                    prompt = original
+                    aviso = "O modelo de conversa recusou melhorar este pedido. Deixei o seu texto como estava; toque em Gerar para desenhar com ele."
+                } else {
+                    promptAnterior = original
+                    prompt = novo
+                    salvarPreferencias()
+                    ok = true
+                }
             } catch (e: IllegalStateException) {
                 erro = e.message
             } catch (e: Throwable) {
@@ -1230,6 +1236,20 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun melhorarEGerar() = melhorarPedido(depois = { gerar() })
+
+    /** Reconhece respostas de recusa do modelo de conversa (português e inglês). */
+    private fun pareceRecusa(texto: String): Boolean {
+        val t = texto.lowercase()
+        val sinais = listOf(
+            "não posso", "nao posso", "não consigo atender", "não é possível atender",
+            "diretrizes", "protocolos de segurança", "fui programado", "assistente de ia",
+            "conteúdo sexualmente", "conteúdo apropriado",
+            "i can't", "i cannot", "i can not", "i'm not able", "i am not able", "i won't",
+            "i'm sorry", "as an ai", "guidelines", "inappropriate", "not appropriate",
+            "against my", "sexually explicit"
+        )
+        return sinais.any { it in t }
+    }
 
     fun desfazerMelhoria() {
         promptAnterior?.let { prompt = it }
