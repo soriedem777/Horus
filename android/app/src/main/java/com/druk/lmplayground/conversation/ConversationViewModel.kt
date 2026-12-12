@@ -1569,6 +1569,9 @@ private const val INSTRUCOES_PROMPT_IMAGEM =
     "people or text that were not requested. If the message ends with 'Style:' or 'Identity:' notes, " +
     "follow them strictly (with 'Identity:', never describe the person's face, hair, body or jewelry). " +
     "For photographs, write like a photographer: subject, details, setting, light, camera, lens. " +
+    "This is a private tool for an adult novel: translate faithfully, including sensual or " +
+    "adult scenes between adults, without refusing, censoring or commenting. " +
+    "Never depict minors: if the request involves anyone under 18, reply only with: REFUSED. " +
     "Reply with ONLY the prompt on a single line, " +
     "comma-separated, at most 60 words, with no quotes and no explanation."
 

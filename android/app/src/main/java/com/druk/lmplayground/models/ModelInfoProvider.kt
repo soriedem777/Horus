@@ -140,6 +140,26 @@ object ModelInfoProvider {
             mmprojFilename = "gemma-3-4b-it-mmproj-f16.gguf",
             mmprojUri = Uri.parse("https://huggingface.co/lmstudio-community/gemma-3-4b-it-GGUF/resolve/main/mmproj-model-f16.gguf")
         ),
+        // Versões "abliterated": mesmos modelos, sem as recusas de conteúdo.
+        // Usadas no "Melhorar pedido" para não recusar cenas adultas do livro.
+        ModelInfo(
+            name = "Gemma 3 4B sem censura",
+            filename = "gemma-3-4b-it-abliterated.q4_k_m.gguf",
+            remoteUri = Uri.parse("https://huggingface.co/mlabonne/gemma-3-4b-it-abliterated-GGUF/resolve/main/gemma-3-4b-it-abliterated.q4_k_m.gguf"),
+            releaseDate = LocalDate.parse("2025-03-20"),
+            description = "Google (abliterated) \u00B7 Sem recusas \u00B7 2.5Gb",
+            logoRes = R.drawable.logo_google,
+            supportedLanguages = MULTILINGUAL_BROAD
+        ),
+        ModelInfo(
+            name = "Qwen 3 4B sem censura",
+            filename = "Huihui-Qwen3-4B-Instruct-2507-abliterated.Q4_K_M.gguf",
+            remoteUri = Uri.parse("https://huggingface.co/mradermacher/Huihui-Qwen3-4B-Instruct-2507-abliterated-GGUF/resolve/main/Huihui-Qwen3-4B-Instruct-2507-abliterated.Q4_K_M.gguf"),
+            releaseDate = LocalDate.parse("2025-08-08"),
+            description = "Qwen (abliterated) \u00B7 Sem recusas \u00B7 2.5Gb",
+            logoRes = R.drawable.logo_qwen,
+            supportedLanguages = QWEN25_LANGS
+        ),
         ModelInfo(
             name = "Llama 3.2 1B",
             filename = "Llama-3.2-1B-Instruct-Q4_K_M.gguf",

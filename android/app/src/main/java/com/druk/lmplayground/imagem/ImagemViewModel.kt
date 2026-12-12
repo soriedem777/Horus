@@ -1246,7 +1246,7 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
             "conteúdo sexualmente", "conteúdo apropriado",
             "i can't", "i cannot", "i can not", "i'm not able", "i am not able", "i won't",
             "i'm sorry", "as an ai", "guidelines", "inappropriate", "not appropriate",
-            "against my", "sexually explicit"
+            "against my", "sexually explicit", "refused"
         )
         return sinais.any { it in t }
     }
