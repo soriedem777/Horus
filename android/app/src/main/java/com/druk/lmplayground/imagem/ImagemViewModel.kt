@@ -537,6 +537,13 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
                             " Alguns sites pedem login (ex.: modelos fechados no Hugging Face ou na Civitai): " +
                             "nesse caso baixe pelo navegador e use \"Escolher arquivo\"."
                     }
+                    androidx.work.WorkInfo.State.ENQUEUED -> if (info.runAttemptCount > 0) {
+                        // A tentativa anterior falhou (rede ou pasta) e o download espera para tentar de novo.
+                        downloadFracao = null
+                        downloadTexto = "O download de $nome falhou e vai tentar de novo " +
+                            "(tentativa ${info.runAttemptCount + 1}). Confira a internet. Se continuar, " +
+                            "toque em Cancelar download, baixe pelo navegador e use \"Escolher arquivo\"."
+                    }
                     else -> {
                         val p = info.progress
                         val baixado = p.getLong(com.druk.lmplayground.download.DownloadWorker.KEY_BYTES_DOWNLOADED, 0L)
@@ -1076,7 +1083,8 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
             if (usarFotoMaker && arquivos.fotomakers.isEmpty()) {
                 erro = "Para manter o rosto das fotos com o modelo \"${m.nome}\", falta o PhotoMaker " +
                     "(${FotoMaker.TAMANHO_TEXTO}, uma vez só). Toque em \"Baixar o PhotoMaker\" na parte " +
-                    "\"Pessoa de referência\". Ou desligue \"Usar as fotos\"."
+                    "\"Pessoa de referência\", ou, se já baixou pelo navegador, use \"Escolher arquivo\" " +
+                    "e escolha photomaker-v1.safetensors. Ou desligue \"Usar as fotos\"."
                 return
             }
             if (m.maxReferencias == 0 && !usarFotoMaker) {
@@ -1245,7 +1253,18 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Baixa o PhotoMaker para a pasta de modelos. */
-    fun baixarFotoMaker() = baixarPorLink(FotoMaker.URL, FotoMaker.NOME_ARQUIVO)
+    fun baixarFotoMaker() {
+        // Vai para a pasta interna do Hórus, como o modelo do livro (esse caminho
+        // já funciona no celular; a pasta escolhida pelo seletor travava em 0 MB).
+        val ctx = getApplication<Application>()
+        val pasta = ModelosImagem.pastaInterna(ctx)
+        val livre = android.os.StatFs(pasta.absolutePath).availableBytes
+        if (livre < 1_200L * 1024 * 1024) {
+            erro = "Falta espaço: o PhotoMaker tem ${FotoMaker.TAMANHO_TEXTO} e há ${gb(livre)} livres."
+            return
+        }
+        baixarPorLink(FotoMaker.URL, FotoMaker.NOME_ARQUIVO, Uri.fromFile(pasta))
+    }
 
     private suspend fun liberarConversa() {
         if (!ImagemModo.ativo.value) {
