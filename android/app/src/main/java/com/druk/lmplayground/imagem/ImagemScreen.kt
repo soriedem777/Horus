@@ -110,6 +110,7 @@ fun ImagemScreen(
     onEscolherArquivo: () -> Unit,
     onAdicionarPasta: () -> Unit,
     onAviso: (String) -> Unit,
+    onImportarDriver: () -> Unit = {},
 ) {
     LaunchedEffect(vm.aviso) {
         vm.aviso?.let { onAviso(it); vm.aviso = null }
@@ -156,6 +157,7 @@ fun ImagemScreen(
                 Realismo(vm)
                 FotoPartida(vm, onEscolherFoto)
                 Ajustes(vm)
+                if (vm.gpuDisponivel && motorDisponivel) PlacaDeVideo(vm, onImportarDriver)
                 BotaoGerar(vm, motorDisponivel)
                 vm.erro?.let { Aviso(it, cor = Vermelho) }
                 Resultado(vm, onCompartilhar)
@@ -953,7 +955,7 @@ private fun Ajustes(vm: ImagemViewModel) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Usar a placa de vídeo (GPU)", color = TextoClaro, fontSize = 14.sp)
-                        Explicacao("Experimental: costuma ser bem mais rápido, mas alguns celulares travam ou geram imagem errada. Se der problema, desligue.")
+                        Explicacao("Experimental: costuma ser bem mais rápido, mas alguns celulares travam ou geram imagem errada. Em \"Placa de vídeo e drivers\" (logo abaixo) o Hórus testa e escolhe o melhor driver sozinho.")
                     }
                     Switch(
                         checked = vm.usarGpu,
@@ -1244,6 +1246,157 @@ fun ArquivoImagemItem(arquivo: ModeloImagem, onApagar: () -> Unit) {
         }
         IconButton(onClick = { confirmar = true }) {
             Icon(Icons.Filled.Delete, contentDescription = "Apagar", tint = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
+
+// ---------- placa de vídeo e drivers ----------
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlacaDeVideo(vm: ImagemViewModel, onImportarDriver: () -> Unit) {
+    var aberto by remember { mutableStateOf(false) }
+    val trabalhando = vm.trabalhoDrivers != null
+    val livre = !trabalhando && !vm.ocupado
+    Cartao {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { aberto = !aberto },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Rotulo("Placa de vídeo e drivers")
+                    val emUso = when {
+                        !vm.usarGpu -> "Usando o processador"
+                        vm.driverEscolha == DriversGpu.ESCOLHA_AUTO -> "Automático: ${vm.driverAutomatico()}"
+                        vm.driverEscolha == DriversGpu.ID_SISTEMA -> "Driver do sistema"
+                        else -> vm.driversInstalados.firstOrNull { it.id == vm.driverEscolha }?.nome ?: vm.driverEscolha
+                    }
+                    Explicacao((if (vm.nomeGpu.isNotBlank()) vm.nomeGpu + " · " else "") + emUso)
+                }
+                Text(if (aberto) "Fechar" else "Abrir", color = Ciano, fontSize = 13.sp)
+            }
+
+            Button(
+                onClick = { vm.procurarMelhorDriver() },
+                enabled = livre,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Ciano, contentColor = Fundo1)
+            ) {
+                Icon(Icons.Outlined.AutoAwesome, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Procurar o melhor driver", fontWeight = FontWeight.SemiBold)
+            }
+            if (!aberto) {
+                Explicacao("Testa o driver do sistema e o processador, baixa do GitHub até 3 drivers feitos para a sua placa (Turnip e Qualcomm, uns 30–60 MB), testa cada um e deixa escolhido o mais rápido que calcula certo.")
+            }
+
+            vm.trabalhoDrivers?.let { t ->
+                LinearProgressIndicator(Modifier.fillMaxWidth(), color = Ciano)
+                Text(t, color = TextoClaro, fontSize = 13.sp)
+            }
+            vm.avisoDrivers?.let { t ->
+                Aviso(t)
+                TextButton(onClick = { vm.avisoDrivers = null }) { Text("OK", color = Ciano) }
+            }
+
+            if (aberto) {
+                Escolha(
+                    titulo = "Driver usado ao gerar com a placa de vídeo",
+                    atual = when (vm.driverEscolha) {
+                        DriversGpu.ESCOLHA_AUTO -> "Automático (${vm.driverAutomatico()})"
+                        DriversGpu.ID_SISTEMA -> "Sistema"
+                        else -> vm.driversInstalados.firstOrNull { it.id == vm.driverEscolha }?.nome ?: vm.driverEscolha
+                    },
+                    opcoes = buildList<Pair<String, () -> Unit>> {
+                        add("Automático (o mais rápido nos testes)" to { vm.escolherDriver(DriversGpu.ESCOLHA_AUTO) })
+                        add("Sistema (o que veio no celular)" to { vm.escolherDriver(DriversGpu.ID_SISTEMA) })
+                        vm.driversInstalados.forEach { d -> add(d.nome to { vm.escolherDriver(d.id) }) }
+                    },
+                    habilitado = livre
+                )
+                if (vm.processadorMaisRapido() && vm.usarGpu) {
+                    Aviso("No último teste o processador foi mais rápido que a placa de vídeo. Vale desligar \"Usar a placa de vídeo\".", cor = Amarelo)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Turbo da placa de vídeo", color = TextoClaro, fontSize = 14.sp)
+                        Explicacao("Pede o clock máximo da GPU Adreno enquanto gera. Mais rápido, mas esquenta e gasta bateria; o celular ainda reduz se esquentar demais.")
+                    }
+                    Switch(
+                        checked = vm.turboGpu,
+                        onCheckedChange = { if (livre) { vm.turboGpu = it; vm.salvarPreferencias() } },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Fundo1, checkedTrackColor = Ciano)
+                    )
+                }
+
+                Rotulo("Resultados dos testes")
+                LinhaTeste(vm, DriversGpu.ID_CPU, "Processador", null, livre)
+                LinhaTeste(vm, DriversGpu.ID_SISTEMA, "Sistema", null, livre)
+                vm.driversInstalados.forEach { d -> LinhaTeste(vm, d.id, d.nome, d, livre) }
+
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { vm.carregarCatalogo() }, enabled = livre, border = BorderStroke(1.dp, CianoFraco)) {
+                        Icon(Icons.Outlined.Download, contentDescription = null, tint = Ciano)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Lista do GitHub", color = TextoClaro)
+                    }
+                    OutlinedButton(onClick = onImportarDriver, enabled = livre, border = BorderStroke(1.dp, CianoFraco)) {
+                        Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, tint = Ciano)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Importar .zip", color = TextoClaro)
+                    }
+                }
+                if (vm.catalogoDrivers.isNotEmpty()) {
+                    Rotulo("Drivers para a sua placa (melhores primeiro)")
+                    vm.catalogoDrivers.take(12).forEach { d ->
+                        val jaTem = vm.driversInstalados.any { it.origem == "${d.repo}/${d.tag}/${d.arquivo}" }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(d.rotulo, color = TextoClaro, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Explicacao("${d.familia} · ${d.repo.substringBefore('/')} · ${tamanhoLegivel(d.tamanho)} · ${d.publicado.take(10)}")
+                            }
+                            TextButton(onClick = { vm.baixarDriver(d) }, enabled = livre && !jaTem) {
+                                Text(if (jaTem) "Baixado" else "Baixar", color = if (jaTem) TextoApagado else Ciano)
+                            }
+                        }
+                    }
+                }
+                Explicacao("Drivers da comunidade (Mesa Turnip e drivers Qualcomm de outros aparelhos, publicados por K11MCH1 e The412Banner no GitHub), no mesmo formato do Winlator. São experimentais: se a imagem sair estranha, volte para \"Sistema\". Só servem em placas Adreno (Snapdragon).")
+            }
+        }
+    }
+}
+
+@Composable
+private fun LinhaTeste(vm: ImagemViewModel, id: String, nome: String, driver: DriverGpu?, livre: Boolean) {
+    val r = vm.testesDrivers[id]
+    val melhor = DriversGpu.melhorGpu(vm.testesDrivers, vm.driversInstalados.map { it.id }.toSet())
+    val cor = when {
+        r == null -> TextoApagado
+        r.utilizavel -> if (melhor?.id == id) Ciano else TextoClaro
+        else -> Vermelho
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                (if (melhor?.id == id) "★ " else "") + nome,
+                color = TextoClaro, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
+            Text(r?.resumo() ?: "ainda não testado", color = cor, fontSize = 12.sp)
+            if (r != null && r.driverInfo.isNotBlank()) {
+                Text(r.driverInfo, color = TextoApagado, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        TextButton(onClick = { vm.testarDriver(id) }, enabled = livre) { Text("Testar", color = Ciano, fontSize = 12.sp) }
+        if (driver != null) {
+            IconButton(onClick = { vm.removerDriver(driver) }, enabled = livre) {
+                Icon(Icons.Filled.Delete, contentDescription = "Apagar driver", tint = TextoApagado)
+            }
         }
     }
 }

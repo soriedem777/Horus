@@ -81,4 +81,34 @@ object SdNative {
     @JvmStatic external fun nativeFree(handle: Long)
 
     @JvmStatic external fun nativeLastError(): String
+
+    // ---------- driver da placa de vídeo (horus_gpu.cpp) ----------
+
+    /**
+     * Escolhe o driver Vulkan ANTES do primeiro uso da placa no processo.
+     * [pastaDriver] vazio = driver do sistema. Retorna null se deu certo,
+     * "reiniciar" se o processo já usa outro driver, ou a mensagem de erro.
+     * [pastaHooks] tem que ser o nativeLibraryDir do app.
+     */
+    @JvmStatic external fun nativeDefinirDriver(
+        pastaHooks: String,
+        pastaDriver: String,
+        nomeDriver: String,
+        pastaRedirecionar: String,
+        pastaTemporaria: String,
+    ): String?
+
+    /** Informações da GPU com o driver atual: linhas "chave=valor". */
+    @JvmStatic external fun nativeInfoGpu(): String
+
+    /** Clock máximo da GPU (só Adreno; o celular ainda limita pela temperatura). */
+    @JvmStatic external fun nativeTurboGpu(ligar: Boolean)
+
+    /**
+     * Mede a velocidade de "cpu" ou "vulkan": [gflops, erro relativo (-1 = não
+     * conferido), ms por rodada], ou null (veja [nativeErroGpu]).
+     */
+    @JvmStatic external fun nativeTestarVelocidade(qual: String, nucleos: Int, tamanho: Int, repeticoes: Int): DoubleArray?
+
+    @JvmStatic external fun nativeErroGpu(): String
 }

@@ -67,6 +67,14 @@ class ImagemService : Service() {
         const val MSG_PREVIA = 13
         /** Resposta ao MSG_REGISTRAR: não há trabalho em andamento. */
         const val MSG_OCIOSO = 14
+        /**
+         * O pedido usa outro driver de placa de vídeo do que o já carregado
+         * neste processo: a tela deve religar o motor e mandar o pedido de novo
+         * (vem de volta em K_PEDIDO, com o tipo em K_PEDIDO_TIPO).
+         */
+        const val MSG_REINICIAR = 15
+        const val K_PEDIDO = "pedido"
+        const val K_PEDIDO_TIPO = "pedido_tipo"
 
         const val K_CTX_CHAVES = "ctx_chaves"
         const val K_CTX_VALORES = "ctx_valores"
@@ -148,6 +156,30 @@ class ImagemService : Service() {
                         })
                         return
                     }
+                    // Driver da placa de vídeo: só pode ser escolhido antes do
+                    // primeiro uso; se mudou, este processo precisa recomeçar.
+                    when (val r = prepararDriver(dados)) {
+                        null -> {}
+                        "reiniciar" -> {
+                            responder(resposta, MSG_REINICIAR, Bundle().apply {
+                                putBundle(K_PEDIDO, dados)
+                                putInt(K_PEDIDO_TIPO, msg.what)
+                            })
+                            clientes = 0
+                            principal.postDelayed({
+                                stopSelf()
+                                Process.killProcess(Process.myPid())
+                            }, 150)
+                            return
+                        }
+                        else -> {
+                            responder(resposta, MSG_ERRO, Bundle().apply {
+                                putString(K_MENSAGEM, "O driver da placa de vídeo não abriu: $r\n\n" +
+                                    "Escolha outro driver (ou \"Sistema\") em \"Placa de vídeo e drivers\".")
+                            })
+                            return
+                        }
+                    }
                     ocupado = true
                     val oQue = msg.what
                     trabalhoHandler.post {
@@ -222,6 +254,30 @@ class ImagemService : Service() {
         }
     }
 
+    @Volatile private var turboLigado = false
+
+    /**
+     * Escolhe o driver da placa de vídeo pedido (só em pedidos com a placa).
+     * null = pronto; "reiniciar" = este processo já usa outro driver; senão, o erro.
+     */
+    private fun prepararDriver(dados: Bundle): String? {
+        if (!dados.containsKey(DriversGpu.K_DRIVER_PASTA) || !SdNative.disponivel) return null
+        val pasta = dados.getString(DriversGpu.K_DRIVER_PASTA).orEmpty()
+        val nome = dados.getString(DriversGpu.K_DRIVER_NOME).orEmpty()
+        if (pasta.isNotEmpty() && !java.io.File(pasta, nome).exists()) {
+            return "o arquivo do driver sumiu ($nome). Baixe de novo ou escolha outro."
+        }
+        val r = try {
+            TesteGpuService.definirDriver(this, pasta, nome)
+        } catch (t: Throwable) {
+            t.message ?: "erro desconhecido"
+        }
+        if (r == null && dados.getBoolean(DriversGpu.K_TURBO, false)) {
+            try { SdNative.nativeTurboGpu(true); turboLigado = true } catch (_: Throwable) {}
+        }
+        return r
+    }
+
     /** Começo de um trabalho: batimento, CPU acordada mesmo com a tela apagada. */
     private fun comecarTrabalho() {
         ultimaFalha = null
@@ -240,6 +296,10 @@ class ImagemService : Service() {
         try { travaCpu?.let { if (it.isHeld) it.release() } } catch (_: Throwable) {}
         travaCpu = null
         try { arquivoTrabalhando(this).delete() } catch (_: Throwable) {}
+        if (turboLigado) {
+            try { SdNative.nativeTurboGpu(false) } catch (_: Throwable) {}
+            turboLigado = false
+        }
         ocupado = false
         // Avisa a conversa (outro processo) que pode recarregar o modelo de texto.
         try { sendBroadcast(Intent(ACAO_IMAGEM_LIVRE).setPackage(packageName)) } catch (_: Throwable) {}

@@ -95,6 +95,13 @@
             android:foregroundServiceType="dataSync"
             android:exported="false" />
 
+        <!-- Teste dos drivers da placa de vídeo: um processo por teste, para
+             um driver experimental que trave não derrubar o resto do app. -->
+        <service
+            android:name="com.druk.lmplayground.imagem.TesteGpuService"
+            android:process=":gputeste"
+            android:exported="false" />
+
         <!-- AppCompat per-app language: enables automatic storage of the user's language
              preference on pre-Android 13 devices. On Android 13+ the system handles it
              via the android:localeConfig declaration above. -->

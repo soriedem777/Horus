@@ -69,9 +69,37 @@ else()
     FetchContent_MakeAvailable(sdcpp)
 endif()
 
-add_library(horusimg SHARED horus_imagem_jni.cpp)
-target_include_directories(horusimg PRIVATE ${sdcpp_SOURCE_DIR}/include)
-target_link_libraries(horusimg PRIVATE stable-diffusion)
+add_library(horusimg SHARED horus_imagem_jni.cpp horus_gpu.cpp)
+target_include_directories(horusimg PRIVATE
+    ${sdcpp_SOURCE_DIR}/include
+    ${sdcpp_SOURCE_DIR}/ggml/include)
+target_link_libraries(horusimg PRIVATE stable-diffusion ggml ggml-base ggml-cpu)
+
+# Escolha do driver da placa de vídeo (veja horus_gpu.cpp):
+#  - todo o Vulkan do ggml passa pelas funções horus_vk* (horus_vk_redirect.h);
+#  - no celular, o libadrenotools (licença BSD-2) carrega drivers Turnip/Qualcomm
+#    baixados pelo usuário, sem root. Os "hooks" dele (libmain_hook.so etc.)
+#    precisam ir para dentro do APK, por isso não ficam fora do "all".
+if(HORUS_SD_VULKAN AND TARGET ggml-vulkan)
+    target_compile_options(ggml-vulkan PRIVATE
+        "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/horus_vk_redirect.h")
+    target_compile_definitions(horusimg PRIVATE HORUS_COM_VULKAN=1)
+    target_link_libraries(horusimg PRIVATE ggml-vulkan)
+    if(DEFINED Vulkan_INCLUDE_DIR)
+        target_include_directories(horusimg PRIVATE ${Vulkan_INCLUDE_DIR})
+    endif()
+    if(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a")
+        set(HORUS_ADRENOTOOLS_TAG "8fae8ce254dfc1344527e05301e43f37dea2df80" CACHE STRING "Versão do libadrenotools")
+        FetchContent_Declare(adrenotools
+            GIT_REPOSITORY https://github.com/bylaws/libadrenotools.git
+            GIT_TAG        ${HORUS_ADRENOTOOLS_TAG}
+            GIT_SUBMODULES lib/linkernsbypass
+            GIT_PROGRESS   FALSE)
+        FetchContent_MakeAvailable(adrenotools)
+        target_link_libraries(horusimg PRIVATE adrenotools)
+        add_dependencies(horusimg main_hook file_redirect_hook gsl_alloc_hook hook_impl)
+    endif()
+endif()
 set_target_properties(horusimg PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON)

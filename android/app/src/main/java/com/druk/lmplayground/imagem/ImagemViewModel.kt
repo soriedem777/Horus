@@ -139,6 +139,23 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     // BuildConfig direto: não carrega a biblioteca nativa no processo do app.
     val gpuDisponivel: Boolean get() = com.druk.imagem.BuildConfig.COM_VULKAN
 
+    // ---------- drivers da placa de vídeo ----------
+    /** "auto" (o melhor testado), "sistema" ou o id de um driver baixado. */
+    var driverEscolha by mutableStateOf(prefs.getString("driver_gpu", DriversGpu.ESCOLHA_AUTO) ?: DriversGpu.ESCOLHA_AUTO)
+        private set
+    var turboGpu by mutableStateOf(prefs.getBoolean("turbo_gpu", false))
+    val driversInstalados = mutableStateListOf<DriverGpu>()
+    val testesDrivers = mutableStateMapOf<String, ResultadoTeste>()
+    /** Nome da placa de vídeo (do último teste), ex.: "Adreno (TM) 710". */
+    var nomeGpu by mutableStateOf(prefs.getString("gpu_nome", "") ?: "")
+        private set
+    /** Texto do que está sendo feito agora com os drivers (null = nada). */
+    var trabalhoDrivers by mutableStateOf<String?>(null)
+        private set
+    val catalogoDrivers = mutableStateListOf<DriverOnline>()
+    var avisoDrivers by mutableStateOf<String?>(null)
+    private var reiniciandoMotor = false
+
     // ---------- andamento e resultados ----------
     var estado by mutableStateOf<EstadoGeracao>(EstadoGeracao.Parado)
         private set
@@ -243,6 +260,18 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
                     carregarGaleria()
                     atualizarCopias()
                 }
+                ImagemService.MSG_REINICIAR -> {
+                    // O motor estava com outro driver: religa e manda de novo.
+                    val pedido = d.getBundle(ImagemService.K_PEDIDO) ?: return
+                    val tipo = d.getInt(ImagemService.K_PEDIDO_TIPO, ImagemService.MSG_GERAR)
+                    reiniciandoMotor = true
+                    desligar()
+                    viewModelScope.launch {
+                        kotlinx.coroutines.delay(900)
+                        reiniciandoMotor = false
+                        mandar(tipo, pedido)
+                    }
+                }
                 ImagemService.MSG_ERRO -> {
                     estado = EstadoGeracao.Parado
                     previa = null
@@ -266,6 +295,7 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
                 try { getApplication<Application>().unbindService(this) } catch (_: Throwable) {}
             }
             ligado = false
+            if (reiniciandoMotor) return
             if (estado != EstadoGeracao.Parado) {
                 estado = EstadoGeracao.Parado
                 previa = null
@@ -277,6 +307,7 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         ImagemModo.telasAbertas.incrementAndGet()
+        atualizarDrivers()
         procurarModelos()
         carregarGaleria()
         atualizarCopias()
@@ -1301,6 +1332,11 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun mandar(oQue: Int, pedido: Bundle) {
+        if ((oQue == ImagemService.MSG_GERAR || oQue == ImagemService.MSG_AMPLIAR) &&
+            backend() != "cpu" && !pedido.containsKey(DriversGpu.K_DRIVER_PASTA)
+        ) {
+            DriversGpu.colocarNoPedido(pedido, DriversGpu.resolver(getApplication<Application>(), driverEscolha), turboGpu)
+        }
         if (servico != null) {
             enviar(oQue, pedido)
         } else {
@@ -1518,6 +1554,255 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         null
     }
 
+    // ---------- drivers da placa de vídeo ----------
+
+    fun atualizarDrivers() {
+        val ctx = getApplication<Application>()
+        driversInstalados.clear()
+        driversInstalados.addAll(DriversGpu.listar(ctx))
+        testesDrivers.clear()
+        testesDrivers.putAll(DriversGpu.lerTestes(ctx))
+        if (driverEscolha != DriversGpu.ESCOLHA_AUTO && driverEscolha != DriversGpu.ID_SISTEMA &&
+            driversInstalados.none { it.id == driverEscolha }
+        ) {
+            driverEscolha = DriversGpu.ESCOLHA_AUTO
+        }
+    }
+
+    fun escolherDriver(id: String) {
+        driverEscolha = id
+        salvarPreferencias()
+    }
+
+    /** Qual driver o modo automático está usando agora (texto para a tela). */
+    fun driverAutomatico(): String {
+        val melhor = DriversGpu.melhorGpu(testesDrivers, driversInstalados.map { it.id }.toSet())
+        return melhor?.nome ?: "Sistema (ainda sem teste)"
+    }
+
+    /** O processador ganhou da placa de vídeo no último teste? */
+    fun processadorMaisRapido(): Boolean {
+        val cpu = testesDrivers[DriversGpu.ID_CPU]?.takeIf { it.utilizavel } ?: return false
+        val gpu = DriversGpu.melhorGpu(testesDrivers, driversInstalados.map { it.id }.toSet()) ?: return true
+        return cpu.gflops >= gpu.gflops
+    }
+
+    private fun guardarTeste(r: ResultadoTeste) {
+        val ctx = getApplication<Application>()
+        testesDrivers[r.id] = r
+        DriversGpu.salvarTestes(ctx, testesDrivers.toMap())
+        if (r.gpu.isNotBlank() && r.id == DriversGpu.ID_SISTEMA) {
+            nomeGpu = r.gpu
+            prefs.edit().putString("gpu_nome", r.gpu).apply()
+        }
+    }
+
+    private suspend fun testarAlvo(id: String): ResultadoTeste {
+        val ctx = getApplication<Application>()
+        val r = when (id) {
+            DriversGpu.ID_CPU -> TesteGpuService.testar(ctx, id, "Processador", "", "", cpu = true, nucleos = threads)
+            DriversGpu.ID_SISTEMA -> TesteGpuService.testar(ctx, id, "Sistema", "", "", cpu = false, nucleos = threads)
+            else -> {
+                val d = DriversGpu.porId(ctx, id)
+                    ?: return ResultadoTeste(id, id, ResultadoTeste.Status.FALHOU, mensagem = "driver não encontrado")
+                TesteGpuService.testar(ctx, id, d.nome, d.pasta.absolutePath, d.biblioteca, cpu = false, nucleos = threads)
+            }
+        }
+        guardarTeste(r)
+        return r
+    }
+
+    /** Testa só um (botão "Testar" de cada driver). */
+    fun testarDriver(id: String) {
+        if (trabalhoDrivers != null || ocupado) return
+        viewModelScope.launch {
+            trabalhoDrivers = "Testando ${nomeDoAlvo(id)}…"
+            try { testarAlvo(id) } finally { trabalhoDrivers = null }
+        }
+    }
+
+    private fun nomeDoAlvo(id: String) = when (id) {
+        DriversGpu.ID_CPU -> "o processador"
+        DriversGpu.ID_SISTEMA -> "o driver do sistema"
+        else -> driversInstalados.firstOrNull { it.id == id }?.nome ?: id
+    }
+
+    /**
+     * O botão principal: descobre a placa de vídeo, baixa do GitHub até 3
+     * drivers que servem para ela, testa tudo (inclusive o processador) e
+     * deixa escolhido o mais rápido que calcula certo.
+     */
+    fun procurarMelhorDriver(baixar: Boolean = true) {
+        if (trabalhoDrivers != null || ocupado) return
+        val ctx = getApplication<Application>()
+        avisoDrivers = null
+        viewModelScope.launch {
+            try {
+                trabalhoDrivers = "Testando o driver do sistema…"
+                val sistema = testarAlvo(DriversGpu.ID_SISTEMA)
+                trabalhoDrivers = "Testando o processador…"
+                testarAlvo(DriversGpu.ID_CPU)
+
+                val gpu = sistema.gpu.ifBlank { nomeGpu }
+                var falhaDownload: String? = null
+                if (baixar && DriversGpu.modeloAdreno(gpu) != null) {
+                    trabalhoDrivers = "Procurando drivers para $gpu no GitHub…"
+                    val lista = try {
+                        withContext(Dispatchers.IO) { DriversGpu.catalogo(gpu) }
+                    } catch (t: Throwable) {
+                        falhaDownload = t.message
+                        emptyList()
+                    }
+                    catalogoDrivers.clear()
+                    catalogoDrivers.addAll(lista)
+                    for (d in DriversGpu.recomendados(lista)) {
+                        if (DriversGpu.instalado(ctx, d) != null) continue
+                        try {
+                            withContext(Dispatchers.IO) {
+                                DriversGpu.baixar(ctx, d) { feito, total ->
+                                    val pct = if (total > 0) " ${feito * 100 / total}%" else ""
+                                    trabalhoDrivers = "Baixando ${d.rotulo}$pct"
+                                }
+                            }
+                        } catch (t: Throwable) {
+                            falhaDownload = "${d.rotulo}: ${t.message}"
+                        }
+                    }
+                    atualizarDrivers()
+                }
+                for (d in driversInstalados.toList()) {
+                    trabalhoDrivers = "Testando ${d.nome}… (pode levar 1 minuto)"
+                    testarAlvo(d.id)
+                }
+                atualizarDrivers()
+                aplicarMelhor(falhaDownload, gpu)
+            } catch (t: Throwable) {
+                avisoDrivers = "O teste parou: ${t.message}"
+            } finally {
+                trabalhoDrivers = null
+            }
+        }
+    }
+
+    private fun aplicarMelhor(falhaDownload: String?, gpu: String) {
+        val melhor = DriversGpu.melhorGpu(testesDrivers, driversInstalados.map { it.id }.toSet())
+        val cpu = testesDrivers[DriversGpu.ID_CPU]?.takeIf { it.utilizavel }
+        val texto = StringBuilder()
+        when {
+            melhor == null && cpu != null -> {
+                usarGpu = false
+                texto.append("Nenhum driver de placa de vídeo funcionou direito. Deixei o processador ligado.")
+            }
+            melhor != null && cpu != null && cpu.gflops >= melhor.gflops -> {
+                usarGpu = false
+                texto.append("O processador (${cpu.resumo()}) foi mais rápido que a placa de vídeo ")
+                    .append("(${melhor.nome}: ${melhor.resumo()}). Deixei o processador ligado.")
+            }
+            melhor != null -> {
+                usarGpu = gpuDisponivel
+                driverEscolha = DriversGpu.ESCOLHA_AUTO
+                val vezes = cpu?.let { melhor.gflops / it.gflops.coerceAtLeast(0.01) }
+                texto.append("Melhor: ${melhor.nome} (${melhor.resumo()})")
+                if (vezes != null) texto.append(String.format(Locale("pt", "BR"), ", %.1fx o processador", vezes))
+                texto.append(". Já deixei escolhido.")
+            }
+            else -> texto.append("Não consegui testar nada neste celular.")
+        }
+        if (gpu.isNotBlank() && DriversGpu.modeloAdreno(gpu) == null) {
+            texto.append("\n\nA placa deste celular ($gpu) não é Adreno: drivers Turnip/Qualcomm não servem nela.")
+        }
+        if (falhaDownload != null) texto.append("\n\nAlgum download falhou: $falhaDownload")
+        avisoDrivers = texto.toString()
+        salvarPreferencias()
+    }
+
+    /** Lista do GitHub para escolher na mão. */
+    fun carregarCatalogo() {
+        if (trabalhoDrivers != null) return
+        viewModelScope.launch {
+            trabalhoDrivers = "Procurando drivers no GitHub…"
+            try {
+                val gpu = nomeGpu.ifBlank {
+                    testarAlvo(DriversGpu.ID_SISTEMA).gpu
+                }
+                if (DriversGpu.modeloAdreno(gpu) == null) {
+                    avisoDrivers = if (gpu.isBlank()) "Não consegui identificar a placa de vídeo."
+                    else "A placa deste celular ($gpu) não é Adreno: os drivers do GitHub não servem nela."
+                    return@launch
+                }
+                val lista = withContext(Dispatchers.IO) { DriversGpu.catalogo(gpu) }
+                catalogoDrivers.clear()
+                catalogoDrivers.addAll(lista.take(20))
+                if (lista.isEmpty()) avisoDrivers = "Não achei drivers para $gpu."
+            } catch (t: Throwable) {
+                avisoDrivers = "Não consegui falar com o GitHub: ${t.message}"
+            } finally {
+                trabalhoDrivers = null
+            }
+        }
+    }
+
+    fun baixarDriver(d: DriverOnline) {
+        if (trabalhoDrivers != null) return
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            trabalhoDrivers = "Baixando ${d.rotulo}…"
+            try {
+                val inst = withContext(Dispatchers.IO) {
+                    DriversGpu.baixar(ctx, d) { feito, total ->
+                        if (total > 0) trabalhoDrivers = "Baixando ${d.rotulo} ${feito * 100 / total}%"
+                    }
+                }
+                atualizarDrivers()
+                trabalhoDrivers = "Testando ${inst.nome}…"
+                val r = testarAlvo(inst.id)
+                avisoDrivers = "${inst.nome}: ${r.resumo()}"
+            } catch (t: Throwable) {
+                avisoDrivers = "Não consegui baixar ${d.rotulo}: ${t.message}"
+            } finally {
+                trabalhoDrivers = null
+            }
+        }
+    }
+
+    /** Driver .zip escolhido pelo usuário (Winlator/Yuzu/GameHub usam o mesmo formato). */
+    fun importarDriver(uri: Uri) {
+        if (trabalhoDrivers != null) return
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            trabalhoDrivers = "Instalando o driver…"
+            try {
+                val nome = withContext(Dispatchers.IO) {
+                    var n: String? = null
+                    ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) n = c.getString(0)
+                    }
+                    n ?: "driver.zip"
+                }
+                val inst = withContext(Dispatchers.IO) {
+                    ctx.contentResolver.openInputStream(uri)?.use { DriversGpu.importarZip(ctx, it, nome) }
+                        ?: throw IllegalStateException("não consegui abrir o arquivo")
+                }
+                atualizarDrivers()
+                trabalhoDrivers = "Testando ${inst.nome}…"
+                val r = testarAlvo(inst.id)
+                avisoDrivers = "${inst.nome}: ${r.resumo()}"
+            } catch (t: Throwable) {
+                avisoDrivers = t.message ?: "Não consegui instalar esse driver."
+            } finally {
+                trabalhoDrivers = null
+            }
+        }
+    }
+
+    fun removerDriver(d: DriverGpu) {
+        if (trabalhoDrivers != null) return
+        DriversGpu.remover(getApplication<Application>(), d)
+        if (driverEscolha == d.id) driverEscolha = DriversGpu.ESCOLHA_AUTO
+        atualizarDrivers()
+        salvarPreferencias()
+    }
+
     fun salvarPreferencias() {
         val e = prefs.edit()
             .putString("prompt", prompt)
@@ -1531,6 +1816,8 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
             .putInt("threads", threads)
             .putInt("lote", lote)
             .putBoolean("gpu", usarGpu)
+            .putString("driver_gpu", driverEscolha)
+            .putBoolean("turbo_gpu", turboGpu)
             .putBoolean("economizar_memoria", economizarMemoria)
             .putFloat("forca", forca)
             .putString("estilo", estilo.name)

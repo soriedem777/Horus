@@ -72,6 +72,11 @@ class ImagemFragment : Fragment() {
         if (uri != null && pos != null) viewModel.definirReferencia(pos, uri)
     }
 
+    // Pacote .zip de driver da placa de vídeo (formato Winlator/Yuzu).
+    private val escolherDriver = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) viewModel.importarDriver(uri) }
+
     private val motorDisponivel: Boolean
         get() = Build.SUPPORTED_64_BIT_ABIS.contains("arm64-v8a")
 
@@ -134,6 +139,13 @@ class ImagemFragment : Fragment() {
                         }
                     },
                     onAviso = { Toast.makeText(requireContext(), it, Toast.LENGTH_SHORT).show() },
+                    onImportarDriver = {
+                        try {
+                            escolherDriver.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                        } catch (e: Exception) {
+                            Toast.makeText(requireContext(), "Não consegui abrir os arquivos.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
                 )
             }
         }
