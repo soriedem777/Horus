@@ -72,9 +72,9 @@ object FotoMaker {
         return """
 fn main(prompt, negative) {
     base_unet = load_unet("$MARCA_MODELO", family = "sdxl", wtype = "$wtype", backend = "$backend")
-    text = load_text_encoder("$MARCA_MODELO", family = "sdxl", wtype = "$wtype")
+    text = load_text_encoder("$MARCA_MODELO", family = "sdxl", wtype = "$wtype", backend = "$backend")
     vae = load_vae("$MARCA_MODELO", family = "sdxl", conv_scale = 0.03125, backend = "cpu")
-    photomaker = photomaker::load("$MARCA_FOTOMAKER", family = "sdxl")
+    photomaker = photomaker::load("$MARCA_FOTOMAKER", family = "sdxl", backend = "cpu")
     unet = apply_lora(base_unet, load_lora("$MARCA_FOTOMAKER"))
     tokens = photomaker::encode_images(photomaker, image::load_dir("$MARCA_FOTOS"))
     conditions = photomaker::encode_prompt(text, prompt, tokens, width = $largura, height = $altura)
