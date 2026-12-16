@@ -223,7 +223,11 @@ object ModelosImagem {
             val nome = f.name
             if (!extensaoAceita(nome) || f.length() < 1L * 1024 * 1024) return@forEach
             if (File(f.parentFile, "$nome.part").exists()) return@forEach
-            val tipo = tipoEscolhido(context, Uri.fromFile(f)) ?: TipoArquivoImagem.COMPLETO
+            // Reconhece pelo nome (PhotoMaker, VAE, LoRA...) como nas outras pastas;
+            // antes tudo daqui virava "Modelo completo" e o PhotoMaker aparecia como modelo.
+            val tipo = tipoEscolhido(context, Uri.fromFile(f))
+                ?: pistaDoNome(nome.lowercase())
+                ?: TipoArquivoImagem.COMPLETO
             achados["interno|$nome"] = ModeloImagem(nome, f.length(), Uri.fromFile(f), tipo,
                 origem = "Baixado pelo Hórus", avulso = false)
         }

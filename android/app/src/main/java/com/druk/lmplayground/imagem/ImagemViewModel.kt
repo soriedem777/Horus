@@ -355,6 +355,7 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
             val ultimo = prefs.getString("modelo", null)
             modeloEscolhido = lista.modelos.firstOrNull { it.nome == ultimo }
                 ?: modeloEscolhido?.let { m -> lista.modelos.firstOrNull { it.nome == m.nome } }
+                ?: lista.modelos.firstOrNull { it.nome == MODELO_DO_LIVRO.arquivo }
                 ?: lista.modelos.firstOrNull()
             vaeEscolhido = lista.vaes.firstOrNull { it.nome == prefs.getString("vae", null) }
             val cods = prefs.getStringSet("codificadores", emptySet()) ?: emptySet()
