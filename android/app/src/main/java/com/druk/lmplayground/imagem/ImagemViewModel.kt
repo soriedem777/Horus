@@ -246,7 +246,18 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
                 ImagemService.MSG_ERRO -> {
                     estado = EstadoGeracao.Parado
                     previa = null
-                    erro = explicarErro(d.getString(ImagemService.K_MENSAGEM))
+                    val msg = d.getString(ImagemService.K_MENSAGEM)
+                    if (backendDaGeracao == "vulkan0" && !forcarCpu && msg != null &&
+                        ("vulkan" in msg.lowercase() || "devicelost" in msg.lowercase().replace(" ", ""))
+                    ) {
+                        // A placa de vídeo travou: tenta de novo sozinho pelo processador
+                        // (mais lento, mas estável), sem o usuário precisar mexer.
+                        forcarCpu = true
+                        aviso = "A placa de vídeo travou. Tentando de novo pelo processador (mais lento)…"
+                        gerar(ignorarMemoria = true)
+                    } else {
+                        erro = explicarErro(msg)
+                    }
                 }
             }
         }
@@ -1067,7 +1078,12 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
         return economizarMemoria && !m.nome.lowercase().endsWith(".gguf")
     }
 
-    private fun backend(): String = if (usarGpu && gpuDisponivel) "vulkan0" else "cpu"
+    /** Depois que a placa de vídeo trava, as próximas imagens desta sessão vão pelo processador. */
+    private var forcarCpu = false
+    private var backendDaGeracao: String? = null
+
+    private fun backend(): String =
+        (if (usarGpu && gpuDisponivel && !forcarCpu) "vulkan0" else "cpu").also { backendDaGeracao = it }
 
     fun gerar(ignorarMemoria: Boolean = false) {
         val m = modeloEscolhido ?: run { erro = "Escolha um modelo de imagem primeiro."; return }
