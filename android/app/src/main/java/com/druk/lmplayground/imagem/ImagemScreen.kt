@@ -72,6 +72,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -105,6 +107,7 @@ fun ImagemScreen(
     onVoltar: () -> Unit,
     onCompartilhar: (File) -> Unit,
     onEscolherFoto: () -> Unit,
+    onLerFoto: () -> Unit = {},
     onEscolherReferencia: (PosicaoReferencia) -> Unit,
     onEscolherReferenciaArquivo: (PosicaoReferencia) -> Unit,
     onEscolherArquivo: () -> Unit,
@@ -151,7 +154,7 @@ fun ImagemScreen(
                 SeletorModelo(vm)
                 ModeloDoLivro(vm)
                 MeusArquivos(vm, onEscolherArquivo, onAdicionarPasta)
-                CampoPedido(vm)
+                CampoPedido(vm, onLerFoto)
                 PessoaReferencia(vm, onEscolherReferencia, onEscolherReferenciaArquivo)
                 Realismo(vm)
                 FotoPartida(vm, onEscolherFoto)
@@ -555,7 +558,7 @@ private fun campoCores() = OutlinedTextFieldDefaults.colors(
 )
 
 @Composable
-private fun CampoPedido(vm: ImagemViewModel) {
+private fun CampoPedido(vm: ImagemViewModel, onLerFoto: () -> Unit) {
     Cartao {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Rotulo("O que você quer na imagem")
@@ -588,6 +591,7 @@ private fun CampoPedido(vm: ImagemViewModel) {
             if (vm.melhorando) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Ciano, trackColor = CianoFraco)
             }
+            PromptDeFoto(vm, onLerFoto)
             Explicacao(
                 "Escreva em português: \"Melhorar pedido\" usa o modelo de conversa para traduzir " +
                     "e detalhar em inglês, que é o que os modelos de imagem entendem melhor. " +
@@ -1245,5 +1249,74 @@ fun ArquivoImagemItem(arquivo: ModeloImagem, onApagar: () -> Unit) {
         IconButton(onClick = { confirmar = true }) {
             Icon(Icons.Filled.Delete, contentDescription = "Apagar", tint = MaterialTheme.colorScheme.error)
         }
+    }
+}
+
+/** "Prompt a partir de foto": o leitor olha a foto, gera o JSON e o prompt vai para o campo acima. */
+@Composable
+private fun PromptDeFoto(vm: ImagemViewModel, onLerFoto: () -> Unit) {
+    var verJson by remember { mutableStateOf(false) }
+    val area = LocalClipboardManager.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(
+            onClick = onLerFoto,
+            enabled = !vm.ocupado,
+            border = BorderStroke(1.dp, CianoFraco)
+        ) {
+            Icon(Icons.Outlined.Image, contentDescription = null, tint = Ciano, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (vm.lendoFoto) "Lendo a foto…" else "Prompt a partir de foto", color = TextoClaro)
+        }
+        if (vm.lendoFoto) {
+            TextButton(onClick = { vm.cancelarLeitura() }) { Text("Cancelar", color = Vermelho) }
+        }
+    }
+    if (vm.lendoFoto) {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Ciano, trackColor = CianoFraco)
+        vm.etapaLeitura?.let { Explicacao(it) }
+    }
+    vm.faltaLeitor?.let { falta ->
+        Explicacao(falta)
+        Button(onClick = { vm.baixarLeitor() }, colors = ButtonDefaults.buttonColors(containerColor = Ciano)) {
+            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Baixar o leitor de fotos")
+        }
+    }
+    if (vm.camposFoto.isNotEmpty()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { verJson = !verJson }) {
+                Text(if (verJson) "Esconder JSON da foto" else "Ver JSON da foto", color = Ciano)
+            }
+            TextButton(onClick = { area.setText(AnnotatedString(vm.jsonFoto)) }) {
+                Text("Copiar JSON", color = Ciano)
+            }
+        }
+        if (verJson) {
+            Explicacao("Corrija o que quiser (em inglês): o pedido lá em cima se atualiza sozinho.")
+            vm.camposFoto.forEachIndexed { i, (chave, valor) ->
+                OutlinedTextField(
+                    value = valor,
+                    onValueChange = { vm.editarCampoFoto(i, it) },
+                    enabled = !vm.ocupado,
+                    label = { Text(LeitorFoto.rotulo(chave)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = campoCores()
+                )
+            }
+        }
+    }
+    Explicacao(
+        "\"Prompt a partir de foto\": um leitor pequeno olha a foto e escreve o pedido para você. " +
+            "Quem desenha continua sendo o modelo de imagem escolhido acima."
+    )
+    if (vm.perguntarPartida) {
+        AlertDialog(
+            onDismissRequest = { vm.responderPartida(false) },
+            title = { Text("Usar a foto também?") },
+            text = { Text("Quer usar esta mesma foto como foto de partida? Assim a imagem nova segue a pose e o enquadramento dela.") },
+            confirmButton = { TextButton(onClick = { vm.responderPartida(true) }) { Text("Sim") } },
+            dismissButton = { TextButton(onClick = { vm.responderPartida(false) }) { Text("Não") } },
+        )
     }
 }

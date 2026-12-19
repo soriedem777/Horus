@@ -6,6 +6,7 @@ on:
     branches:
       - feat/isis-cerebro-grande
       - feat/horus-freefall
+      - feat/horus-foto-prompt
 
 permissions:
   contents: write
@@ -90,6 +91,8 @@ jobs:
         # horus-ultimo continuar com a versão estável durante os testes.
         if [ "$GITHUB_REF_NAME" = "feat/horus-freefall" ]; then
           TAG=horus-teste-freefall; TITULO="Hórus IA — teste: segurar para falar e parar tudo"
+        elif [ "$GITHUB_REF_NAME" = "feat/horus-foto-prompt" ]; then
+          TAG=horus-teste-foto; TITULO="Hórus IA — teste: prompt a partir de foto"
         else
           TAG=horus-ultimo; TITULO="Hórus IA — última versão"
         fi

@@ -634,12 +634,12 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // Ao abrir o app, carrega sozinho o último modelo usado (se o arquivo ainda existir).
     private val pararOuvinte = com.druk.lmplayground.consorcio.PararTudo.Ouvinte(
         ocupado = { _isGenerating.value == true || runtime.generatingJob?.isActive == true },
         parar = { runtime.generatingJob?.cancel() },
     )
 
+    // Ao abrir o app, carrega sozinho o último modelo usado (se o arquivo ainda existir).
     init {
         // O que você falar no modo escuta ('Horus, ...') entra no chat como se fosse digitado.
         VozHorus.destino = { texto ->

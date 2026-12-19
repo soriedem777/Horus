@@ -166,6 +166,7 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     /** O que a tela está fazendo agora, para avisar quando um toque for ignorado. */
     fun motivoOcupado(): String = when {
         melhorando -> "Espere: o Hórus está melhorando o pedido (ou toque em Cancelar)."
+        lendoFoto -> "Espere: o leitor está olhando a foto (ou toque em Cancelar)."
         else -> when (val e = estado) {
             EstadoGeracao.LiberandoConversa -> "Espere: liberando a memória do modelo de conversa."
             EstadoGeracao.CarregandoModelo -> "Espere: carregando o modelo de imagem."
@@ -188,7 +189,105 @@ class ImagemViewModel(app: Application) : AndroidViewModel(app) {
     var promptAnterior by mutableStateOf<String?>(null)
         private set
 
-    val ocupado: Boolean get() = estado != EstadoGeracao.Parado || melhorando
+    val ocupado: Boolean get() = estado != EstadoGeracao.Parado || melhorando || lendoFoto
+
+    // ---------- prompt a partir de foto ----------
+    /** O leitor de fotos está olhando a foto agora. */
+    var lendoFoto by mutableStateOf(false)
+        private set
+    /** Etapa da leitura para mostrar na tela ("Olhando a foto…"). */
+    var etapaLeitura by mutableStateOf<String?>(null)
+        private set
+    /** O que falta baixar para o leitor funcionar (null = nada). */
+    var faltaLeitor by mutableStateOf<String?>(null)
+        private set
+    /** Campos do JSON lido da foto (chave, valor), editáveis. */
+    val camposFoto = mutableStateListOf<Pair<String, String>>()
+    /** Foto que acabou de ser lida (para oferecer como foto de partida). */
+    var fotoLida by mutableStateOf<File?>(null)
+        private set
+    var perguntarPartida by mutableStateOf(false)
+        private set
+    private var tarefaLeitura: kotlinx.coroutines.Job? = null
+
+    val jsonFoto: String get() = LeitorFoto.jsonDe(camposFoto)
+
+    fun lerFoto(uri: Uri) {
+        if (ocupado) { avisarOcupado(); return }
+        erro = null
+        aviso = null
+        lendoFoto = true
+        etapaLeitura = "Preparando a foto…"
+        tarefaLeitura = viewModelScope.launch {
+            try {
+                val f = withContext(Dispatchers.IO) { copiarFoto(uri) }
+                if (f == null) { aviso = "Não consegui abrir essa foto. Tente outra."; return@launch }
+                // Fecha o motor de imagem para abrir espaço na memória durante a leitura.
+                // O modelo de imagem escolhido NÃO muda: o próximo "Gerar" usa ele de novo.
+                desligar()
+                when (val r = LeitorFoto.ler(getApplication(), f) { e -> viewModelScope.launch { etapaLeitura = e } }) {
+                    is LeitorFoto.Resultado.Ok -> {
+                        faltaLeitor = null
+                        camposFoto.clear()
+                        camposFoto.addAll(r.campos)
+                        val novo = LeitorFoto.montarPrompt(r.campos)
+                        if (novo.isBlank()) {
+                            aviso = "O leitor não achou nada para descrever nesta foto."
+                        } else {
+                            promptAnterior = prompt.takeIf { it.isNotBlank() }
+                            prompt = novo
+                            salvarPreferencias()
+                            fotoLida?.takeIf { it != fotoPartida }?.delete()
+                            fotoLida = f
+                            perguntarPartida = true
+                            aviso = "Prompt criado a partir da foto. Você pode corrigir os campos em \"Ver JSON da foto\"."
+                        }
+                    }
+                    is LeitorFoto.Resultado.Falta -> faltaLeitor = r.texto
+                    is LeitorFoto.Resultado.Recusa -> aviso = r.texto
+                    is LeitorFoto.Resultado.Erro -> erro = r.texto
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                aviso = "Leitura da foto cancelada. O pedido ficou como estava."
+            } catch (e: Throwable) {
+                erro = "Não consegui ler a foto: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                lendoFoto = false
+                etapaLeitura = null
+                tarefaLeitura = null
+            }
+        }
+    }
+
+    fun cancelarLeitura() {
+        tarefaLeitura?.cancel()
+    }
+
+    fun baixarLeitor() {
+        aviso = LeitorFoto.baixar(getApplication())
+        faltaLeitor = null
+    }
+
+    /** Corrige um campo do JSON e refaz o prompt. */
+    fun editarCampoFoto(indice: Int, valor: String) {
+        if (indice !in camposFoto.indices) return
+        camposFoto[indice] = camposFoto[indice].first to valor
+        prompt = LeitorFoto.montarPrompt(camposFoto)
+    }
+
+    fun responderPartida(usar: Boolean) {
+        perguntarPartida = false
+        val f = fotoLida ?: return
+        if (usar) {
+            viewModelScope.launch {
+                val copia = withContext(Dispatchers.IO) { copiarFoto(Uri.fromFile(f)) }
+                if (copia != null) {
+                    fotoPartida = copia
+                    aviso = "A foto também virou foto de partida. Força menor = mais parecida com a foto."
+                }
+            }
+        }
+    }
 
     val largura: Int get() = dimensoes().first
     val altura: Int get() = dimensoes().second

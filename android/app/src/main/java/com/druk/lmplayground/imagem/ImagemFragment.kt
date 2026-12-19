@@ -26,6 +26,11 @@ class ImagemFragment : Fragment() {
         androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) viewModel.definirFoto(uri) }
 
+    // "Prompt a partir de foto": a foto vai para o leitor, que escreve o pedido.
+    private val escolherFotoLeitura = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) viewModel.lerFoto(uri) }
+
     // Qualquer arquivo de modelo do celular (Downloads, cartão SD...). A permissão de leitura fica guardada.
     private val escolherArquivo = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
@@ -91,6 +96,17 @@ class ImagemFragment : Fragment() {
                     onEscolherFoto = {
                         try {
                             escolherFoto.launch(
+                                androidx.activity.result.PickVisualMediaRequest(
+                                    androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+                                )
+                            )
+                        } catch (e: Exception) {
+                            Toast.makeText(requireContext(), "Não consegui abrir as fotos.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onLerFoto = {
+                        try {
+                            escolherFotoLeitura.launch(
                                 androidx.activity.result.PickVisualMediaRequest(
                                     androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
                                 )
