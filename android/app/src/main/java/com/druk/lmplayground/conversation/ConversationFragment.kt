@@ -97,6 +97,8 @@ class ConversationFragment : Fragment() {
     private val storageViewModel: StorageViewModel by viewModels()
 
     private var attachedImageUri = mutableStateOf<Uri?>(null)
+    // Segurar o microfone para falar: o texto ditado é enviado sozinho ao soltar.
+    private val autoEnviarDitado = mutableStateOf(false)
 
     // Destination of an in-flight camera capture. Kept as both a Uri (handed to
     // the camera app / set as the attachment) and a File (so we can check
@@ -986,6 +988,7 @@ class ConversationFragment : Fragment() {
                                 micRecording = viewModel.dictation.isRecording,
                                 micLevel = viewModel.dictation.level,
                                 onMicClick = {
+                                    autoEnviarDitado.value = false
                                     if (viewModel.dictation.isMicOn) {
                                         viewModel.dictation.onMicReleased()
                                         return@UserInput
@@ -1007,6 +1010,30 @@ class ConversationFragment : Fragment() {
                                         }
                                     }
                                 },
+                                onMicHoldStart = {
+                                    // Segurar para falar: liga o microfone e marca para
+                                    // enviar sozinho quando o dedo soltar.
+                                    if (!viewModel.dictation.isMicOn && dictationDownload == null) {
+                                        autoEnviarDitado.value = true
+                                        viewModel.dictation.onMicPressed()
+                                        viewLifecycleOwner.lifecycleScope.launch {
+                                            if (viewModel.dictation.isModelAvailable()) {
+                                                startDictation()
+                                            } else {
+                                                autoEnviarDitado.value = false
+                                                viewModel.dictation.onMicReleased()
+                                                showDictationDownloadPrompt = true
+                                            }
+                                        }
+                                    }
+                                },
+                                onMicHoldEnd = {
+                                    if (autoEnviarDitado.value && viewModel.dictation.isMicOn) {
+                                        viewModel.dictation.onMicReleased()
+                                    }
+                                },
+                                autoSendTranscript = autoEnviarDitado.value,
+                                onAutoSendHandled = { autoEnviarDitado.value = false },
                                 onDictationAbandoned = { viewModel.dictation.abandon() },
                                 pendingTranscript = dictationTranscript,
                                 onTranscriptConsumed = { viewModel.dictation.consumeTranscript() },

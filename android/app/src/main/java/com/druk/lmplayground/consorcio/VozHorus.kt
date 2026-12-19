@@ -171,6 +171,8 @@ object VozHorus {
 
     fun calar() { principal.post { tts?.stop(); falando = false } }
 
+    fun estaFalando() = falando
+
     // ---------------- escuta (só com o app aberto) ----------------
     private fun erroEscuta(ctx: Context): String? {
         if (!SpeechRecognizer.isRecognitionAvailable(ctx))

@@ -635,9 +635,23 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
     }
 
     // Ao abrir o app, carrega sozinho o último modelo usado (se o arquivo ainda existir).
+    private val pararOuvinte = com.druk.lmplayground.consorcio.PararTudo.Ouvinte(
+        ocupado = { _isGenerating.value == true || runtime.generatingJob?.isActive == true },
+        parar = { runtime.generatingJob?.cancel() },
+    )
+
     init {
         // O que você falar no modo escuta ('Horus, ...') entra no chat como se fosse digitado.
-        VozHorus.destino = { texto -> viewModelScope.launch { if (_isGenerating.value != true) addMessage(Message("User", texto)) } }
+        VozHorus.destino = { texto ->
+            viewModelScope.launch {
+                if (_isGenerating.value != true) addMessage(Message("User", texto))
+                // Durante a resposta, só "para tudo" passa (Esc duas vezes do Freefall).
+                else if (com.druk.lmplayground.consorcio.PararTudo.ehPararTudo(texto)) {
+                    com.druk.lmplayground.consorcio.PararTudo.executar(app)
+                }
+            }
+        }
+        com.druk.lmplayground.consorcio.PararTudo.registrar(pararOuvinte)
         viewModelScope.launch {
             kotlinx.coroutines.delay(1200)
             if (runtime.model != null || _loadedModel.value != null || _currentSessionId.value != null) return@launch
@@ -714,6 +728,7 @@ class ConversationViewModel(val app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        com.druk.lmplayground.consorcio.PararTudo.remover(pararOuvinte)
         if (com.druk.lmplayground.imagem.ImagemModo.melhorador === melhoradorDeImagem) {
             com.druk.lmplayground.imagem.ImagemModo.melhorador = null
         }

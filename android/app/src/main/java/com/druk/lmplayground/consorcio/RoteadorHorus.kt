@@ -49,6 +49,13 @@ object RoteadorHorus {
         val t = texto.trim()
         if (t.isEmpty()) return null
 
+        // "Para tudo" / "cancela" vêm antes de qualquer outra coisa (como o Esc duas vezes do Freefall).
+        if (PararTudo.ehPararTudo(t)) return PararTudo.executar(c.applicationContext)
+        if (AcaoAdiada.temPendente() && PararTudo.ehCancelar(t)) {
+            val d = AcaoAdiada.cancelar(c.applicationContext)
+            return if (d != null) "Cancelado. Não fiz: $d." else "Não tinha nada para cancelar."
+        }
+
         // "Hórus, cria uma imagem de..." abre a tela de imagem.
         com.druk.lmplayground.imagem.ImagemComando.tratar(t)?.let { return it }
 

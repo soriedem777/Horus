@@ -94,28 +94,35 @@ object ContatoAndroid {
                     putExtra(Intent.EXTRA_SUBJECT, acao.assunto)
                     putExtra(Intent.EXTRA_TEXT, acao.texto)
                 }
-                if (abrir(ctx, i)) "Abri o e-mail para $email já preenchido. Confira e toque em enviar." else "Não achei um app de e-mail neste celular."
+                AcaoAdiada.agendar(ctx, "abro o e-mail para $email já preenchido (você confere e toca em enviar)") {
+                    if (abrir(ctx, i)) null else "Não achei um app de e-mail neste celular."
+                }
             }
             is AcaoContato.Ligar -> when (val r = resolver(ctx, acao.alvo)) {
                 is Res.Msg -> r.txt
-                is Res.Ok ->
-                    if (abrir(ctx, Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + r.num))))
-                        "Abri o discador com ${r.nome} (${r.num}). Toque em ligar." else "Não consegui abrir o discador."
+                is Res.Ok -> AcaoAdiada.agendar(ctx, "abro o discador com ${r.nome} (${r.num}) — você toca em ligar") {
+                    if (abrir(ctx, Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + r.num)))) null else "Não consegui abrir o discador."
+                }
             }
             is AcaoContato.Zap -> when (val r = resolver(ctx, acao.alvo)) {
                 is Res.Msg -> r.txt
                 is Res.Ok -> {
                     val t = if (acao.texto.isBlank()) "" else "?text=" + Uri.encode(acao.texto)
-                    if (abrir(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" + ContatoComando.paraZap(r.num) + t))))
-                        "Abri o WhatsApp com ${r.nome}" + (if (acao.texto.isBlank()) "." else " com a mensagem pronta: \"${acao.texto}\"") +
-                            " Toque em enviar." else "Não consegui abrir o WhatsApp."
+                    val desc = "abro o WhatsApp com ${r.nome}" +
+                        (if (acao.texto.isBlank()) "" else " com a mensagem pronta: \"${acao.texto}\"") + " — você toca em enviar"
+                    AcaoAdiada.agendar(ctx, desc) {
+                        if (abrir(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" + ContatoComando.paraZap(r.num) + t)))) null
+                        else "Não consegui abrir o WhatsApp."
+                    }
                 }
             }
             is AcaoContato.Sms -> when (val r = resolver(ctx, acao.alvo)) {
                 is Res.Msg -> r.txt
                 is Res.Ok -> {
                     val i = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + r.num)).putExtra("sms_body", acao.texto)
-                    if (abrir(ctx, i)) "Abri o SMS para ${r.nome}. Toque em enviar." else "Não consegui abrir o SMS."
+                    AcaoAdiada.agendar(ctx, "abro o SMS para ${r.nome} — você toca em enviar") {
+                        if (abrir(ctx, i)) null else "Não consegui abrir o SMS."
+                    }
                 }
             }
         }

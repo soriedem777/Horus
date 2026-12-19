@@ -13,6 +13,12 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -82,6 +88,10 @@ internal fun MicButton(
     level: StateFlow<Float>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Segurar para falar (Freefall): dedo encostou e ficou ~0,4 s. */
+    onHoldStart: () -> Unit = {},
+    /** Segurar para falar: dedo soltou depois de [onHoldStart]. */
+    onHoldEnd: () -> Unit = {},
 ) {
     val isRecording by recording.collectAsState()
     val current by level.collectAsState()
@@ -101,6 +111,7 @@ internal fun MicButton(
     // The "you're being recorded" cue: a tick and a rising tone when audio
     // starts, a falling tone when it stops — never on first composition.
     val view = LocalView.current
+    val tocar = onClick
     var wasListening by remember { mutableStateOf(false) }
     LaunchedEffect(listening) {
         if (listening) {
@@ -123,16 +134,28 @@ internal fun MicButton(
     Box(
         modifier = modifier
             .size(48.dp)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                // Round, and not clipped: clipping the button would also cut
-                // off the ring, which overhangs the 40dp circle.
-                indication = ripple(bounded = false, radius = 22.dp),
-                enabled = enabled,
-                role = Role.Button,
-                onClickLabel = description,
-                onClick = onClick,
-            ),
+            // Toque rápido = liga/desliga (como antes). Segurar = fala enquanto
+            // segura e, ao soltar, o texto é enviado sozinho.
+            .semantics {
+                role = Role.Button
+                onClick(label = description) { if (enabled) tocar(); enabled }
+            }
+            .pointerInput(enabled, onClick, onHoldStart, onHoldEnd) {
+                if (!enabled) return@pointerInput
+                detectTapGestures(
+                    onPress = {
+                        val soltou = withTimeoutOrNull(400L) { tryAwaitRelease() }
+                        if (soltou == null) {
+                            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            onHoldStart()
+                            tryAwaitRelease()
+                            onHoldEnd()
+                        } else if (soltou) {
+                            onClick()
+                        }
+                    },
+                )
+            },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.size(40.dp)) {

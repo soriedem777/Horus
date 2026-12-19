@@ -12,6 +12,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.app.NotificationCompat
@@ -45,6 +47,25 @@ class HorusAcessibilidade : AccessibilityService() {
     }
 
     override fun onInterrupt() {}
+
+    // Dois toques rápidos no volume para baixo = "para tudo" (só se houver algo rodando).
+    // Nunca segura a tecla: o volume continua funcionando normal.
+    private var ultimoVolume = 0L
+    override fun onKeyEvent(e: KeyEvent?): Boolean {
+        if (e == null || e.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN || e.action != KeyEvent.ACTION_DOWN || e.repeatCount != 0) return false
+        val agora = SystemClock.uptimeMillis()
+        if (agora - ultimoVolume in 1..700) {
+            ultimoVolume = 0L
+            if (PararTudo.algoRodando()) {
+                val ctx = applicationContext
+                Handler(Looper.getMainLooper()).post {
+                    val r = PararTudo.executar(ctx)
+                    AcaoAdiada.avisar(ctx, "Horus: parado", r)
+                }
+            }
+        } else ultimoVolume = agora
+        return false
+    }
 
     override fun onUnbind(intent: Intent?): Boolean { instancia = null; return super.onUnbind(intent) }
     override fun onDestroy() { instancia = null; super.onDestroy() }
@@ -143,8 +164,9 @@ object ControleTela {
     }
 
     private fun iniciarLeitura(ctx: Context): String {
-        principal.postDelayed({ fazerLeitura(ctx) }, 8000)
-        return "Ok. Troque agora para o app que quer que eu leia. Em 8 segundos eu leio e aviso por notificação (e você pode pedir \"mostra a tela lida\")."
+        AcaoAdiada.agendar(ctx, "leio o texto da tela que estiver aberta", 8) { fazerLeitura(ctx); null }
+        return "Ok. Troque agora para o app que quer que eu leia. Em 8 segundos eu leio e aviso por notificação " +
+            "(e você pode pedir \"mostra a tela lida\").\nPara não ler, toque em Cancelar na notificação ou aperte duas vezes o volume para baixo."
     }
 
     private fun fazerLeitura(ctx: Context) {

@@ -173,6 +173,12 @@ fun UserInput(
      */
     pendingTranscript: String? = null,
     onTranscriptConsumed: () -> Unit = {},
+    /** Segurar o microfone para falar (o texto vai sozinho ao soltar). */
+    onMicHoldStart: () -> Unit = {},
+    onMicHoldEnd: () -> Unit = {},
+    /** True quando o ditado veio de "segurar para falar": envia sozinho ao terminar. */
+    autoSendTranscript: Boolean = false,
+    onAutoSendHandled: () -> Unit = {},
 ) {
 
     var textState by rememberSaveable(stateSaver = TextFieldValue.Saver) {
@@ -197,6 +203,15 @@ fun UserInput(
         textState = (dictationBase ?: textState).insertAtCursor(transcript)
         dictationBase = null
         onTranscriptConsumed()
+        if (autoSendTranscript) {
+            onAutoSendHandled()
+            // Segurou para falar: envia sozinho (se der para enviar agora).
+            if (transcript.isNotBlank() && textState.text.isNotBlank() && status == UserInputStatus.IDLE) {
+                onMessageSent(textState.text)
+                textState = TextFieldValue()
+                resetScroll()
+            }
+        }
     }
 
     // The field is the user's again the moment they change it: dictation
@@ -308,6 +323,8 @@ fun UserInput(
                     micRecording = micRecording,
                     micLevel = micLevel,
                     onMicClick = onMicClick,
+                    onMicHoldStart = onMicHoldStart,
+                    onMicHoldEnd = onMicHoldEnd,
                     dictationDownloadProgress = dictationDownloadProgress,
                     textFieldValue = textState,
                     onTextChanged = {
@@ -413,6 +430,8 @@ private fun UserInputText(
     micRecording: StateFlow<Boolean> = IdleMicRecording,
     micLevel: StateFlow<Float> = IdleMicLevel,
     onMicClick: () -> Unit = {},
+    onMicHoldStart: () -> Unit = {},
+    onMicHoldEnd: () -> Unit = {},
     dictationDownloadProgress: Float? = null,
     keyboardType: KeyboardType = KeyboardType.Text,
     onTextChanged: (TextFieldValue) -> Unit,
@@ -595,6 +614,8 @@ private fun UserInputText(
             level = micLevel,
             onClick = onMicClick,
             modifier = Modifier.padding(horizontal = 4.dp),
+            onHoldStart = onMicHoldStart,
+            onHoldEnd = onMicHoldEnd,
         )
 
         // Send button
